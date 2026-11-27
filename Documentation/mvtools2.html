@@ -2426,6 +2426,14 @@ Planar2Interleaved() # convert back to normal interleave YUY2
             halved instead of scaled to the intermediate time, so frame rate ratios other than 2x (e.g. 25 -&gt; 60) fetched
             the forward side from a wrong position (8 px motion at t=1/3: off by about 1.3 px). Since 2.7.0.22 (2.5.11.22 merge; 2.7.0.1 was correct).
         </li>
+        <li>
+            - MFlow, MFlowInter, MFlowFps, MFlowBlur, MBlockFps, MMask: new upsizer of the vector and mask fields (block grid to
+            the frame size): exact positions and weights (float), one rounding (it rounded twice with 8 bit weights; even on
+            smooth fields 12-16 % of the values were 1 off), vectors rounded symmetrically (half away from zero).
+            Against an exact bilinear reference: always the correctly rounded value (max error 0.5).
+            Horizontal pass on the block grid rows only, then a streaming vertical pass; SSE2 and new AVX2 code
+            (same results as C). Upsizer 3-4x faster; MFlowFps 25-&gt;60 on SD: total run time -8 .. -15 %.
+        </li>
     </ul>
 
     <p>2.7.49 (20261114)</p>

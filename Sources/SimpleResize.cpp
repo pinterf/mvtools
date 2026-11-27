@@ -1,36 +1,47 @@
-// I (Fizick) borrow this fast code from great SimpleResize Avisynth plugin by Tom Barry.
-// But it seems, the code tables were wrong: edge pixels was resized to new egde pixels,
-// So scale was (newsize-1)/(oldsize-1), but must be (newsize/oldsize). 
-// May be it was not a bug, but feature. I fixed it for using in MVTools.
-// Chroma handling of rightmost pixels was not quite correct too.
-// Now results is exactly same as Avisynth BilinearResize function.
-// Copyright(c)2005 A.G.Balakhnin aka Fizick
-//------------------------------------------------------------------------
-//
-//  Simple (faster) resize for avisynth
-//	Copyright (C) 2002 Tom Barry
-//
-//	This program is free software; you can redistribute it and/or modify
-//	it under the terms of the GNU General Public License as published by
-//	the Free Software Foundation; either version 2 of the License, or
-//	(at your option) any later version.
-//
-//	This program is distributed in the hope that it will be useful,
-//	but WITHOUT ANY WARRANTY; without even the implied warranty of
-//	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-//	GNU General Public License for more details.
-//
-//	You should have received a copy of the GNU General Public License
-//	along with this program; if not, write to the Free Software
-//	Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
-//  
-//  Also, this program is "Philanthropy-Ware".  That is, if you like it and 
-//  feel the need to reward or inspire the author then please feel free (but
-//  not obligated) to consider joining or donating to the Electronic Frontier
-//  Foundation. This will help keep cyber space free of barbed wire and bullsh*t.  
-//
-//  See their web page at www.eff.org
+// See legal notice in Copying.txt for more information
 
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, write to the Free Software
+// Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA, or visit
+// http://www.gnu.org/copyleft/gpl.html .
+
+// History: up to 2.7.49 based on Tom Barry's SimpleResize, fixed by Fizick (2005: scale newsize / oldsize,
+// block centre alignment, edges); rewritten in 2.7.50.
+
+// Upsizes the block grid (one value per block: vector components or 8 bit masks) to the frame size, bilinear,
+// block centres to block centres, the edges are held. Exact: float positions and weights, one rounding at the end.
+//
+// Separable, in two passes:
+// 1. horizontal: each of the oldheight source rows is resized to newwidth values, kept unrounded in hRows.
+//    Only the few grid rows are resized here: the per-column offsets / weights are needed oldheight times,
+//    not newheight times.
+// 2. vertical: each output row blends two hRows rows with the row's weight, h1 + (h2 - h1) * w, then rounds once.
+//    A plain streaming blend: the SIMD part.
+// Then the output conversion (OutKind): 8 bit mask, 8 bit mask scaled to 10-16 bits, or a vector component
+// limited to the frame.
+// Rounding: the masks (>= 0) half up; the vectors (signed) half away from zero, symmetric: a negated vector field
+// is upsized to the negated result (as the chroma vectors, mv_to_chroma).
+// C, SSE2 and AVX2 give the same results: the same float operations in the same order (no fused multiply-add).
+//
+// Up to 2.7.49 integer, 8 bit weights (w = 0..256), vertical pass first (on the grid width), then horizontal
+// per output pixel, each rounded:
+//   vertical:   (a * (256 - w) + b * w + 128) >> 8
+//   horizontal: (a * w1 + b * w2 + 128) >> 8, w1 + w2 = 256
+// (the vectors rounded half up as well, the arithmetic shift: +2.5 -> 3, -2.5 -> -2)
+// The double rounding put 12-16 % of the pixels 1 off the exact result even on smooth fields; the 8 bit weights
+// quantize the position to 1/256 sample (up to (neighbour difference) / 512 error). An integer version with one
+// rounding (scale 65536: (h1 * (256 - w) + h2 * w + 32768) >> 16) was measured in 2.7.50: more exact, but slower
+// than float (no 32 bit multiply in SSE2, sign handling for the symmetric rounding).
 
 #include "SimpleResize.h"
 
@@ -38,10 +49,10 @@
 #include	"malloc.h"
 #ifdef INTEL_INTRINSICS
 #include <emmintrin.h>
-#include <smmintrin.h>
 #endif
 #include "def.h"
 #include <algorithm>
+#include <cmath>
 
 
 SimpleResize::SimpleResize(int _newwidth, int _newheight, int _oldwidth, int _oldheight, long CPUFlags)
@@ -51,763 +62,240 @@ SimpleResize::SimpleResize(int _newwidth, int _newheight, int _oldwidth, int _ol
   newwidth = _newwidth;
   newheight = _newheight;
   SSE2enabled = (CPUFlags & CPUF_SSE2) != 0;
-//  SSEMMXenabled = (CPUFlags& CPUF_INTEGER_SSE) != 0;
+  AVX2enabled = (CPUFlags & CPUF_AVX2) != 0;
 
-  // 2 qwords, 2 offsets, and prefetch slack
-  hControl = (unsigned int*)_aligned_malloc(newwidth * 12 + 128, 128);   // aligned for P4 cache line
-  vWorkY = (unsigned char*)_aligned_malloc(2 * oldwidth + 128, 128); // for unsigned char type resize
-  vOffsets = (unsigned int*)_aligned_malloc(newheight * 4, 128);
-  vWeights = (unsigned int*)_aligned_malloc(newheight * 4, 128);
+  hOffset = (int*)_aligned_malloc(sizeof(int) * newwidth, 64);
+  hOffset1 = (int*)_aligned_malloc(sizeof(int) * newwidth, 64);
+  hWeight = (float*)_aligned_malloc(sizeof(float) * newwidth, 64);
+  vOffset = (int*)_aligned_malloc(sizeof(int) * newheight, 64);
+  vOffset1 = (int*)_aligned_malloc(sizeof(int) * newheight, 64);
+  vWeight = (float*)_aligned_malloc(sizeof(float) * newheight, 64);
 
-  vWorkY2 = (short*)_aligned_malloc(2 * oldwidth + 128, 128); // for short type resize
+  hRowsPitch = (newwidth + 15) & ~15; // 64 byte aligned rows
+  hRows = (float*)_aligned_malloc(sizeof(float) * hRowsPitch * oldheight, 64);
 
-  //		if (!hControl || !vWeights)
-  {
-    //			env->ThrowError("SimpleResize: memory allocation error");
-  }
+  srcRow = (float*)_aligned_malloc(sizeof(float) * (oldwidth + 8), 64); // + 8: the 8 float window load
+  hBase = (int*)_aligned_malloc(sizeof(int) * (newwidth / 8 + 1), 64);
+  hRel = (int*)_aligned_malloc(sizeof(int) * newwidth, 64);
+  hRel1 = (int*)_aligned_malloc(sizeof(int) * newwidth, 64);
 
   InitTables();
-};
+}
 
 SimpleResize::~SimpleResize()
 {
-  _aligned_free(hControl);
-  _aligned_free(vWorkY);
-  _aligned_free(vWorkY2);
-  _aligned_free(vOffsets);
-  _aligned_free(vWeights);
+  _aligned_free(hOffset);
+  _aligned_free(hOffset1);
+  _aligned_free(hWeight);
+  _aligned_free(vOffset);
+  _aligned_free(vOffset1);
+  _aligned_free(vWeight);
+  _aligned_free(hRows);
+  _aligned_free(srcRow);
+  _aligned_free(hBase);
+  _aligned_free(hRel);
+  _aligned_free(hRel1);
+}
+
+// Source position of the output sample i, block centre aligned: (i + 0.5) * oldsize / newsize - 0.5.
+// Before the first / after the last source centre the edge sample is held.
+// Up to 2.7.49 in 1/256 units: j = i * 256 * oldsize / newsize + (128 * oldsize) / newsize - 128 (two integer
+// divisions, up to 2/256 sample off; i * 256 * oldsize could overflow int), offset = j >> 8, weight = j & 255.
+static void MakeTable(int newsize, int oldsize, int *offset, int *offset1, float *weight)
+{
+  for (int i = 0; i < newsize; i++)
+  {
+    double pos = ((double)i + 0.5) * oldsize / newsize - 0.5;
+    if (pos < 0) pos = 0; // left / top of the first centre: the first sample
+    int k = (int)pos;
+    double w = pos - k; // weight of the next sample
+    if (k >= oldsize - 1) { k = oldsize - 1; w = 0; } // right / bottom of the last centre: the last sample
+    offset[i] = k;
+    offset1[i] = std::min(k + 1, oldsize - 1);
+    weight[i] = (float)w;
+  }
+}
+
+void SimpleResize::InitTables()
+{
+  MakeTable(newwidth, oldwidth, hOffset, hOffset1, hWeight);
+  MakeTable(newheight, oldheight, vOffset, vOffset1, vWeight);
+
+  // AVX2 horizontal pass: each 8 outputs read src[hBase[chunk] + 0..7] (one load and a lane permute);
+  // possible when no chunk spans more than 8 source samples (upsizing)
+  hWindowOK = true;
+  for (int x0 = 0; x0 + 8 <= newwidth; x0 += 8) {
+    hBase[x0 / 8] = hOffset[x0];
+    for (int x = x0; x < x0 + 8; x++) {
+      hRel[x] = hOffset[x] - hOffset[x0];
+      hRel1[x] = hOffset1[x] - hOffset[x0];
+      if (hRel1[x] > 7) hWindowOK = false;
+    }
+  }
+}
+
+// pass 1: the oldheight source rows to newwidth unrounded values: a + (b - a) * w
+template<typename src_t>
+void SimpleResize::ResizeH(const src_t *srcp, int src_pitch)
+{
+  for (int y = 0; y < oldheight; y++)
+  {
+    float *h = hRows + y * hRowsPitch;
+    int x = 0;
+#ifdef INTEL_INTRINSICS
+    if (AVX2enabled && hWindowOK) {
+      // the source row as float, then 8 outputs per step: one window load, two lane permutes
+      for (int i = 0; i < oldwidth; i++)
+        srcRow[i] = (float)srcp[i];
+      for (int i = oldwidth; i < oldwidth + 8; i++)
+        srcRow[i] = 0; // read by the window load, not selected
+      x = SimpleResize_HRow_avx2(h, srcRow, hBase, hRel, hRel1, hWeight, newwidth);
+    }
+#endif
+    for (; x < newwidth; x++) {
+      const float a = srcp[hOffset[x]];
+      const float b = srcp[hOffset1[x]];
+      h[x] = a + (b - a) * hWeight[x];
+    }
+    srcp += src_pitch;
+  }
+}
+
+// h1 + (h2 - h1) * w, rounded: half up (masks) or half away from zero (vectors), truncation toward zero after +-0.5
+template<bool awayFromZero>
+static MV_FORCEINLINE int BlendRound(float h1, float h2, float w)
+{
+  const float v = h1 + (h2 - h1) * w;
+  if constexpr (awayFromZero)
+    return (int)(v + std::copysign(0.5f, v)); // +-0.5 with the sign of v (as the SIMD code)
+  else
+    return (int)(v + 0.5f);
+}
+
+template<SimpleResize::OutKind OUTK, typename dst_t>
+static MV_FORCEINLINE dst_t ConvertMask(int v, const SimpleResize::OutParams &p)
+{
+  if constexpr (OUTK == SimpleResize::OUT_U8)
+    return (dst_t)v; // 0..255: a convex blend of 8 bit values
+  else
+    return (dst_t)(v >= 255 ? (1 << p.bits_per_pixel) - 1 : v << (p.bits_per_pixel - 8)); // 255 -> max_pixel_value
 }
 
 #ifdef INTEL_INTRINSICS
-// selector ? a : b, per byte (the selector bytes are 0x00 or 0xFF); SSE2 (the file is compiled for SSE2 only)
-static MV_FORCEINLINE __m128i simd_blend_epi8(__m128i const &selector, __m128i const &a, __m128i const &b) {
-  return _mm_or_si128(_mm_and_si128(selector, a), _mm_andnot_si128(selector, b));
-}
-
-// Intrinsics by PF
-// unsigned char
-// or short
-// or 8->16 bits: for MMask, scaling 8 bit masks to 10-16 bits
-
-// for non 16->16 bit: limitIt = false, nPelLog1 and isXpart are n/a (e.g. 0, true)
-template<typename src_type, typename dst_type, bool limitIt, int nPel, bool isXpart>
-void SimpleResize::SimpleResizeDo_New(uint8_t *dstp8, int row_size, int height, int dst_pitch,
-  const uint8_t* srcp8, int src_row_size, int src_pitch, int bits_per_pixel, int real_width, int real_height)
+// 4 x BlendRound
+template<bool awayFromZero>
+static MV_FORCEINLINE __m128i BlendRound_sse2(const float *r1, const float *r2, __m128 w)
 {
-  dst_type *dstp = reinterpret_cast<dst_type *>(dstp8);
-  const src_type *srcp = reinterpret_cast<const src_type *>(srcp8);
-  // Note: PlanarType is dummy, I (Fizick) do not use croma planes code for resize in MVTools
-  /*
-  SetMemoryMax(6000)
-  a=Avisource("c:\tape13\Videos\Tape02_digitall_Hi8.avi").assumefps(25,1).trim(0, 499)
-  a=a.AssumeBFF()
-  a=a.QTGMC(Preset="Slower",dct=5, ChromaMotion=true)
-  sup = a.MSuper(pel=1)
-  fw = sup.MAnalyse(isb=false, delta=1, overlap=4)
-  bw = sup.MAnalyse(isb=true, delta=1, overlap=4)
-  a=a.MFlowInter(sup, bw, fw, time=50, thSCD1=400) # MFlowInter uses SimpleResize
-  a
-  */
-  typedef src_type workY_type; // be the same
-  const unsigned int* pControl = &hControl[0];
+  __m128 h1 = _mm_load_ps(r1);
+  __m128 h2 = _mm_load_ps(r2);
+  __m128 v = _mm_add_ps(h1, _mm_mul_ps(_mm_sub_ps(h2, h1), w));
+  __m128 half = _mm_set1_ps(0.5f);
+  if constexpr (awayFromZero)
+    half = _mm_or_ps(half, _mm_and_ps(v, _mm_set1_ps(-0.0f))); // +-0.5 with the sign of v
+  return _mm_cvttps_epi32(_mm_add_ps(v, half));
+}
+#endif
 
-  const src_type * srcp1;
-  const src_type * srcp2;
-  workY_type * vWorkYW = sizeof(workY_type) == 1 ? (workY_type *)vWorkY : (workY_type *)vWorkY2;
-
-  unsigned int* vOffsetsW = vOffsets;
-  unsigned int* vWeightsW = vWeights;
-
-  // variables for int16->int16 vector (X or Y) resize
-  constexpr int nPelLog2 = nPel == 1 ? 0 : nPel == 2 ? 1 : nPel == 4 ? 2 : 0; // for !limitIt -> n/a
-  // limitIt == true helpers
-  __m128i minRelY, maxRelY; // used when we have Y parts of the vector
-  int minRelY_c, maxRelY_c;
-  const __m128i relInc =  isXpart ? _mm_set1_epi16(nPel * 4) : _mm_set1_epi16(nPel);
-  // for X : simd code does 4 pixels at a time, decrement by 4 X-unit
-  const int relInc_c = nPel; // no difference for X
-  const __m128i maxRelXStart = _mm_set_epi16(
-    ((real_width - 7) * nPel) - 1, // not used, only lower 4x16bit pixels are processed
-    ((real_width - 6) * nPel) - 1, // not used
-    ((real_width - 5) * nPel) - 1, // not used
-    ((real_width - 4) * nPel) - 1, // not used
-    ((real_width - 3) * nPel) - 1,
-    ((real_width - 2) * nPel) - 1,
-    ((real_width - 1) * nPel) - 1,
-    ((real_width - 0) * nPel) - 1);
-  const __m128i minRelXStart = _mm_set_epi16(
-    -7 * nPel, // not used, only lower 4x16bit pixels are processed
-    -6 * nPel, // not used
-    -5 * nPel, // not used
-    -4 * nPel, // not used
-    -3 * nPel,
-    -2 * nPel,
-    -1 * nPel,
-    0 * nPel);
-
-  const int row_size_mod4 = row_size & ~3; // covered by SIMD code
-  const int maxRelXStart_c = ((real_width - row_size_mod4) << nPelLog2) - 1;
-  const int minRelXStart_c = (-row_size_mod4) << nPelLog2;
-  
-  // A note for int16->int16 version:
-  // Vectors originated from outside [(real_width << nPelLog2) - 1; (real_height << nPelLog2)-1] sized frame
-  // are not even used in FlowInterExtra and FlowInter, probably the should not even be calculated here?
-
-  unsigned int last_vOffsetsW = vOffsetsW[height - 1];
-
-  if constexpr (limitIt && !isXpart)
-  {
-    maxRelY_c = (real_height << nPelLog2) - 1;
-    minRelY_c = 0;
-    maxRelY = _mm_set1_epi16(maxRelY_c);
-    minRelY = _mm_set1_epi16(0);
-  }
-
+// pass 2: two hRows rows per output row, then the output conversion
+template<SimpleResize::OutKind OUTK, typename dst_t>
+void SimpleResize::ResizeV(dst_t *dstp, int dst_pitch, int row_size, int height, const OutParams &p)
+{
+  constexpr bool awayFromZero = OUTK == OUT_VECTOR;
   for (int y = 0; y < height; y++)
   {
+    const float *r1 = hRows + vOffset[y] * hRowsPitch;
+    const float *r2 = hRows + vOffset1[y] * hRowsPitch;
+    const float w = vWeight[y];
+    // OUT_VECTOR limits, [-pos, real_size - 1 - pos] in pel units: x component per pixel, y component per row
+    const int realX = (p.real_width << p.nPelLog2) - 1;
+    const int minY = -(y << p.nPelLog2);
+    const int maxY = ((p.real_height - y) << p.nPelLog2) - 1;
+    int x = 0;
+#ifdef INTEL_INTRINSICS
+    if (AVX2enabled)
+      x = SimpleResize_VRow_avx2<OUTK, dst_t>(dstp, r1, r2, w, row_size, y, p);
+    else if (SSE2enabled) {
+      const __m128 wv = _mm_set1_ps(w);
+      __m128i posX = _mm_slli_epi16(_mm_set_epi16(7, 6, 5, 4, 3, 2, 1, 0), p.nPelLog2); // x << nPelLog2 per lane
+      const __m128i posStep = _mm_set1_epi16((short)(8 << p.nPelLog2));
+      const __m128i realXv = _mm_set1_epi16((short)realX);
+      const __m128i minYv = _mm_set1_epi16((short)minY);
+      const __m128i maxYv = _mm_set1_epi16((short)maxY);
+      // OUT_U16_MASK
+      const __m128i shift = _mm_cvtsi32_si128(p.bits_per_pixel - 8);
+      const __m128i v255 = _mm_set1_epi16(255);
+      const __m128i vmax = _mm_set1_epi16((short)((1 << p.bits_per_pixel) - 1));
 
-    __m128i minRelX, maxRelX;
-    int minRelX_c, maxRelX_c;
-
-    if constexpr (limitIt && isXpart)
-    {
-      maxRelX = maxRelXStart;
-      minRelX = minRelXStart;
-      maxRelX_c = maxRelXStart_c;
-      minRelX_c = minRelXStart_c;
-    }
-
-    int CurrentWeight = vWeightsW[y];
-    int invCurrentWeight = 256 - CurrentWeight;
-
-    srcp1 = srcp + vOffsetsW[y] * src_pitch;
-
-    // When height /oldheight ratio is too big, (e.g. x10e0/0x438) then the (y-1)th offset is already the last row.
-    // bug: we set the srcp2 pointer to the last row+1, thus resulting in access violator
-    // Reason: before 2.7.14.22 checks for y-1, but condition may fail sooner
-    //   vOffsetsW[0x10dd]	0x00000436
-    //   vOffsetsW[0x10de]	0x00000437   <<- y-1, already the last, we cannot use text pitch 0x438!
-    //   vOffsetsW[0x10df]	0x00000437
-    // Bug was probably introduced in the original 2.5.11.22
-    // bad: srcp2 = (y < height - 1) ? srcp1 + src_pitch : srcp1; // pitch is uchar/short-aware
-
-    // scrp2 is the next line if applicable
-    bool UseNextLine = vOffsetsW[y] < last_vOffsetsW;
-    srcp2 = UseNextLine ? srcp1 + src_pitch : srcp; // pitch is uchar/short-aware
-
-    int mod8or16w = src_row_size / (16 / sizeof(workY_type)) * (16 / sizeof(workY_type));
-    __m128i FPround1 = _mm_set1_epi16(0x0080);
-    __m128i FPround2 = _mm_set1_epi32(0x0080);
-    // weights are 0..255 and (8 bit scaled) , rounding is 128 (0.5)
-    __m128i weight1 = _mm_set1_epi16(invCurrentWeight); // _mm_loadu_si128(reinterpret_cast<const __m128i *>(vWeight1));
-    __m128i weight2 = _mm_set1_epi16(CurrentWeight);    // _mm_loadu_si128(reinterpret_cast<const __m128i *>(vWeight2));
-    __m128i zero = _mm_setzero_si128();
-    for (int x = 0; x < src_row_size; x += (16 / sizeof(workY_type))) {
-      // top of 2 lines to interpolate
-      // load or loadu?
-      __m128i src1, src2, result;
-      if constexpr(sizeof(src_type) == 1 && sizeof(workY_type) == 2) {
-        src1 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>((src_type *)srcp1 + x));
-        src2 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>((src_type *)srcp2 + x)); // 2nd of 2 lines
-        src1 = _mm_unpacklo_epi8(src1, zero); // make words
-        src2 = _mm_unpackhi_epi8(src2, zero);
-        // we have 8 words 
-      }
-      else {
-        // unaligned! src_pitch is not 16 byte friendly
-        src1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>((src_type *)srcp1 + x));
-        src2 = _mm_loadu_si128(reinterpret_cast<const __m128i *>((src_type *)srcp2 + x)); // 2nd of 2 lines
-      }
-      if constexpr(sizeof(src_type) == 1 && sizeof(workY_type) == 1) {
-        __m128i src1_lo = _mm_unpacklo_epi8(src1, zero); // make words
-        __m128i src1_hi = _mm_unpackhi_epi8(src1, zero);
-        __m128i src2_lo = _mm_unpacklo_epi8(src2, zero);
-        __m128i src2_hi = _mm_unpackhi_epi8(src2, zero);
-
-        __m128i res1_lo = _mm_mullo_epi16(src1_lo, weight1); // mult by weighting factor 1
-        __m128i res1_hi = _mm_mullo_epi16(src1_hi, weight1); // mult by weighting factor 1
-        __m128i res2_lo = _mm_mullo_epi16(src2_lo, weight2); // mult by weighting factor 2
-        __m128i res2_hi = _mm_mullo_epi16(src2_hi, weight2); // mult by weighting factor 2
-        __m128i res_lo = _mm_srli_epi16(_mm_adds_epu16(_mm_add_epi16(res1_lo, res2_lo), FPround1), 8); // combine lumas low + round and right adjust luma
-        __m128i res_hi = _mm_srli_epi16(_mm_adds_epu16(_mm_add_epi16(res1_hi, res2_hi), FPround1), 8); // combine lumas high + round and right
-        result = _mm_packus_epi16(res_lo, res_hi);// pack words to our 16 byte answer
-      }
-      else {
-     // workY_type == short
-        __m128i res1_lo = _mm_mullo_epi16(src1, weight1); // mult by weighting factor 1
-        __m128i res1_hi = _mm_mulhi_epi16(src1, weight1); // upper 32 bits of src1 * weight
-        __m128i res2_lo = _mm_mullo_epi16(src2, weight2); // mult by weighting factor 2
-        __m128i res2_hi = _mm_mulhi_epi16(src2, weight2); // upper 32 bits of src2 * weight
-                                                          // combine 16lo 16hi results to 32 bit result
-        __m128i mulres1_lo = _mm_unpacklo_epi16(res1_lo, res1_hi); //  src1 0..3   4x32 bit result of multiplication as 32 bit
-        __m128i mulres1_hi = _mm_unpackhi_epi16(res1_lo, res1_hi); //       4..7   4x32 bit result of multiplication as 32 bit
-        __m128i mulres2_lo = _mm_unpacklo_epi16(res2_lo, res2_hi); //  src2 0..3   4x32 bit result of multiplication as 32 bit
-        __m128i mulres2_hi = _mm_unpackhi_epi16(res2_lo, res2_hi); //       4..7   4x32 bit result of multiplication as 32 bit
-
-        __m128i res_lo = _mm_srai_epi32(_mm_add_epi32(_mm_add_epi32(mulres1_lo, mulres2_lo), FPround2), 8); // combine lumas + dword rounder 0x00000080
-        __m128i res_hi = _mm_srai_epi32(_mm_add_epi32(_mm_add_epi32(mulres1_hi, mulres2_hi), FPround2), 8); // combine lumas + dword rounder 0x00000080;
-
-        result = _mm_packs_epi32(res_lo, res_hi); // pack into 8 words
-      }
-      // workY is well aligned (even 128 bytes)
-      _mm_stream_si128(reinterpret_cast<__m128i *>((workY_type *)vWorkYW + x), result); // movntdq don't pollute cache
-    }
-    // the rest one-by-one
-    for (int x = mod8or16w; x < src_row_size; x++) {
-      vWorkYW[x] = (srcp1[x] * invCurrentWeight + srcp2[x] * CurrentWeight + 128) >> 8;
-    }
-
-    // We've taken care of the vertical scaling, now do horizontal
-    // rework
-    // We've taken care of the vertical scaling, now do horizontal
-    // vvv for src_type char it can be loop by 8
-    for (int x = 0; x < row_size_mod4; x += 4) {
-#ifdef USE_SSE2_HORIZONTAL_HELPERS        
-      unsigned int pc0, pc1, pc2, pc3;
-      short b0, b1, b2, b3, b4, b5, b6, b7;
-#endif
-      unsigned int offs0, offs1, offs2, offs3;
-
-      // mov		eax, [rsi + 16]
-      offs0 = pControl[3 * x + 4];   // get data offset in pixels, 1st pixel pair. Control[4]=offs
-                                     // mov		ebx, [rsi + 20]
-      offs1 = pControl[3 * x + 5];   // get data offset in pixels, 2nd pixel pair. Control[5]=offsodd
-
-      offs2 = pControl[3 * x + 4 + (2 * 3)];   // get data offset in pixels, 3nd pixel pair. Control[5]=offsodd
-      offs3 = pControl[3 * x + 5 + (2 * 3)];   // get data offset in pixels, 4nd pixel pair. Control[5]=offsodd
-
-                                             /*source_t*/
-                                             // (uint32_t)pair1     = (uint32_t *)((short *)(vWorkYW)[offs])      // vWorkYW[offs] and vWorkYW[offs+1]
-                                             // (uint32_t)pair2odds = (uint32_t *)((short *)(vWorkYW)[offsodds])  // vWorkYW[offsodds] and vWorkYW[offsodds+1]
-      __m128i a_pair3210;
-      uint32_t pair0, pair1, pair2, pair3;
-      if constexpr(sizeof(workY_type) == 1) { // vWorkYW uchars
-        uint16_t pair0_2x8 = *(uint16_t *)(&vWorkYW[offs0]);      // vWorkYW[offs] and vWorkYW[offs+1]
-        uint16_t pair1_2x8 = *(uint16_t *)(&vWorkYW[offs1]);      // vWorkYW[offs] and vWorkYW[offs+1]
-        uint16_t pair2_2x8 = *(uint16_t *)(&vWorkYW[offs2]);      // vWorkYW[offs] and vWorkYW[offs+1]
-        uint16_t pair3_2x8 = *(uint16_t *)(&vWorkYW[offs3]);      // vWorkYW[offs] and vWorkYW[offs+1]
-        pair0 = (((uint32_t)pair0_2x8 & 0xFF00) << 8) + (pair0_2x8 & 0xFF);
-        pair1 = (((uint32_t)pair1_2x8 & 0xFF00) << 8) + (pair1_2x8 & 0xFF);
-        pair2 = (((uint32_t)pair2_2x8 & 0xFF00) << 8) + (pair2_2x8 & 0xFF);
-        pair3 = (((uint32_t)pair3_2x8 & 0xFF00) << 8) + (pair3_2x8 & 0xFF);
-        __m128i a_pair10 = _mm_or_si128(_mm_shuffle_epi32(_mm_cvtsi32_si128(pair1), _MM_SHUFFLE(0, 0, 0, 1)), _mm_cvtsi32_si128(pair0));
-        __m128i a_pair32 = _mm_or_si128(_mm_shuffle_epi32(_mm_cvtsi32_si128(pair3), _MM_SHUFFLE(0, 0, 0, 1)), _mm_cvtsi32_si128(pair2));
-        a_pair3210 = _mm_unpacklo_epi64(a_pair10, a_pair32);
-
-      }
-      else { // vWorkYW shorts
-        pair0 = *(uint32_t *)(&vWorkYW[offs0]);      // vWorkYW[offs] and vWorkYW[offs+1]
-        pair1 = *(uint32_t *)(&vWorkYW[offs1]);      // vWorkYW[offs] and vWorkYW[offs+1]
-        pair2 = *(uint32_t *)(&vWorkYW[offs2]);      // vWorkYW[offs] and vWorkYW[offs+1]
-        pair3 = *(uint32_t *)(&vWorkYW[offs3]);      // vWorkYW[offs] and vWorkYW[offs+1]
-        __m128i a_pair10 = _mm_or_si128(_mm_shuffle_epi32(_mm_cvtsi32_si128(pair1), _MM_SHUFFLE(0, 0, 0, 1)), _mm_cvtsi32_si128(pair0));
-        __m128i a_pair32 = _mm_or_si128(_mm_shuffle_epi32(_mm_cvtsi32_si128(pair3), _MM_SHUFFLE(0, 0, 0, 1)), _mm_cvtsi32_si128(pair2));
-        a_pair3210 = _mm_unpacklo_epi64(a_pair10, a_pair32);
-      }
-
-#ifdef USE_SSE2_HORIZONTAL_HELPERS        
-      pc0 = pControl[3 * x + 0];         // uint32: Y2_0:Y1_0
-      pc1 = pControl[3 * x + 1];         // uint32: Y2_1:Y1_1 
-      pc2 = pControl[3 * x + 0 + (2 * 3)]; // uint32: Y2_2:Y1_2 
-      pc3 = pControl[3 * x + 1 + (2 * 3)]; // uint32: Y2_3:Y1_3 
-#endif
-
-      // pc1, pc0
-      __m128i b_pair10 = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(&pControl[3 * x + 0])); // +0, +1
-      // load the lower 64 bits from (unaligned)
-      // pc3, pc2
-      __m128i b_pair3210 = _mm_castpd_si128(_mm_loadh_pd(_mm_castsi128_pd(b_pair10), reinterpret_cast<const double*>(&pControl[3 * x + 0 + (2 * 3)])));
-      // load the higher 64 bits from 2nd param, lower 64 bit copied from 1st param
-
-#ifdef USE_SSE2_HORIZONTAL_HELPERS        
-      unsigned int wY1_0 = b0 = pc0 & 0x0000ffff; //low
-      unsigned int wY2_0 = b1 = pc0 >> 16; //high
-      unsigned int wY1_1 = b2 = pc1 & 0x0000ffff; //low
-      unsigned int wY2_1 = b3 = pc1 >> 16; //high
-      unsigned int wY1_2 = b4 = pc2 & 0x0000ffff; //low
-      unsigned int wY2_2 = b5 = pc2 >> 16; //high
-      unsigned int wY1_3 = b6 = pc3 & 0x0000ffff; //low
-      unsigned int wY2_3 = b7 = pc3 >> 16; //high
-      short a0 = vWorkYW[offs0]; // 1 or 2 byte
-      short a1 = vWorkYW[offs0 + 1];
-      short a2 = vWorkYW[offs1];
-      short a3 = vWorkYW[offs1 + 1];
-      short a4 = vWorkYW[offs2];
-      short a5 = vWorkYW[offs2 + 1];
-      short a6 = vWorkYW[offs3];
-      short a7 = vWorkYW[offs3 + 1];
-
-      BYTE res0 = (a0 * b0 + a1 * b1 + 128) >> 8;
-      BYTE res1 = (a2 * b2 + a3 * b3 + 128) >> 8;
-      BYTE res2 = (a4 * b4 + a5 * b5 + 128) >> 8;
-      BYTE res3 = (a6 * b6 + a7 * b7 + 128) >> 8;
-      BYTE cmp0 = dstp[x + 0];
-      BYTE cmp1 = dstp[x + 1];
-      BYTE cmp2 = dstp[x + 2];
-      BYTE cmp3 = dstp[x + 3];
-      /*
-      dstp[x+0] = res0;
-      dstp[x+1] = res1;
-      dstp[x+2] = res2;
-      dstp[x+3] = res3;
-      */
-#endif
-      // pmaddwd mm0, [rsi]			// mult and sum lumas by ctl weights. v1v0 Control[1] and w1w0 Control[0]
-      // __m128i _mm_madd_epi16 (__m128i a, __m128i b);
-      // PMADDWD
-      // r0 := (a0 * b0) + (a1 * b1)
-      // r1 := (a2 * b2) + (a3 * b3)
-      // r2 := (a4 * b4) + (a5 * b5)
-      // r3 := (a6 * b6) + (a7 * b7)
-      __m128i result = _mm_madd_epi16(a_pair3210, b_pair3210); // 4x integer
-      __m128i rounder = _mm_set1_epi32(0x0080);
-      result = _mm_add_epi32(result, rounder);
-
-      if constexpr(sizeof(src_type) == 1)
-        result = _mm_srli_epi32(result, 8);
-      else
-        result = _mm_srai_epi32(result, 8);  // 16 bit: arithmetic shift as in orig asm
-      result = _mm_packs_epi32(result, result); // 4xqword ->4xword
-      if constexpr(sizeof(src_type) == 1 && sizeof(dst_type) == 1) {
-        // 8 bit version
-        result = _mm_packus_epi16(result, result); // 4xword ->4xbyte
-        uint32_t final4x8bitpixels = _mm_cvtsi128_si32(result);
-        *(uint32_t *)(&dstp[x]) = final4x8bitpixels;
-      }
-      else if constexpr(sizeof(src_type) == 1 && sizeof(dst_type) == 2) {
-        // 8 bit mask to 16 bit clip (MMask)
-        // We have 4 words here, but range is 0..255
-        // difference from 8bits->8bits: data should be converted to bits_per_pixel uint16_size
-        auto mask_max = _mm_cmpgt_epi16(_mm_set1_epi16(0x00FF), result); // (255 > b0) ? 0xffff : 0x0
-        result = _mm_slli_epi16(result, bits_per_pixel - 8); // scale 8 bits to bits_per_pixel
-        // ensure that over max mask value returns 16 bit max_pixel_value
-        // original values==255 have to be max_pixel_value, shift is not exact enough
-        result = simd_blend_epi8(mask_max, result, _mm_set1_epi16((1 << bits_per_pixel) - 1));
-        _mm_storel_epi64(reinterpret_cast<__m128i *>(&dstp[x]), result);
-
-      }
-      else {
-        // for short to short version: 
-        if constexpr (limitIt) {
-          if constexpr (isXpart)
-          {
-            result = _mm_max_epi16(_mm_min_epi16(result, maxRelX), minRelX);
-            maxRelX = _mm_sub_epi16(maxRelX, relInc); // 4 pixels at a time, decrement by 4 X-unit
-            minRelX = _mm_sub_epi16(minRelX, relInc); // 4 pixels at a time, decrement by 4 X-unit;
+      for (; x + 8 <= row_size; x += 8) {
+        // 8 results as int16: masks 0..255, vectors in the short range
+        __m128i v = _mm_packs_epi32(BlendRound_sse2<awayFromZero>(r1 + x, r2 + x, wv), BlendRound_sse2<awayFromZero>(r1 + x + 4, r2 + x + 4, wv));
+        if constexpr (OUTK == OUT_U8) {
+          _mm_storel_epi64(reinterpret_cast<__m128i *>(dstp + x), _mm_packus_epi16(v, v));
+        }
+        else if constexpr (OUTK == OUT_U16_MASK) {
+          __m128i full = _mm_cmpeq_epi16(v, v255); // 255 -> max_pixel_value
+          v = _mm_or_si128(_mm_and_si128(full, vmax), _mm_andnot_si128(full, _mm_sll_epi16(v, shift)));
+          _mm_storeu_si128(reinterpret_cast<__m128i *>(dstp + x), v);
+        }
+        else {
+          if (p.isXpart) {
+            v = _mm_max_epi16(_mm_min_epi16(v, _mm_sub_epi16(realXv, posX)), _mm_sub_epi16(_mm_setzero_si128(), posX));
+            posX = _mm_add_epi16(posX, posStep);
           }
           else
-          {
-            result = _mm_max_epi16(_mm_min_epi16(result, maxRelY), minRelY);
-          }
+            v = _mm_max_epi16(_mm_min_epi16(v, maxYv), minYv);
+          _mm_storeu_si128(reinterpret_cast<__m128i *>(dstp + x), v);
         }
-        _mm_storel_epi64(reinterpret_cast<__m128i *>(&dstp[x]), result);
       }
     }
-    // remaining
-    for (int x = row_size_mod4; x < row_size; x++) {
-      unsigned int pc;
-      unsigned int offs;
-
-      if ((x & 1) == 0) { // even
-        pc = pControl[3 * x];
-        offs = pControl[3 * x + 4];
-      }
-      else { // odd
-        pc = pControl[3 * x - 2]; // [3*xeven+1]
-        offs = pControl[3 * x + 2]; // [3*xeven+5]
-      }
-      unsigned int wY1 = pc & 0x0000ffff; //low
-      unsigned int wY2 = pc >> 16; //high
-      if constexpr(sizeof(src_type) == 1 && sizeof(dst_type) == 2) {
-        // 8 to 16 bits
-        int val = ((vWorkYW[offs] * wY1 + vWorkYW[offs + 1] * wY2 + 128) >> 8);
-        if (val >= 255)
-          dstp[x] = (1 << bits_per_pixel) - 1;
-        else
-          dstp[x] = val << (bits_per_pixel - 8);
-
+#endif
+    // C (and the SIMD tail). The vector limits: separate x / y loops with plain min / max, so that the compilers
+    // can vectorize it (C only builds, e.g. ARM64)
+    if constexpr (OUTK == OUT_VECTOR) {
+      if (p.isXpart) {
+        for (; x < row_size; x++) {
+          const int pos = x << p.nPelLog2;
+          dstp[x] = (dst_t)std::max(std::min(BlendRound<true>(r1[x], r2[x], w), realX - pos), -pos);
+        }
       }
       else {
-        // signed: unsigned weights would turn negative vectors into big positive ones
-        int result = (vWorkYW[offs] * (int)wY1 + vWorkYW[offs + 1] * (int)wY2 + 128) >> 8;
-        // resize of signed 16 bit vectors needs limiting
-        if constexpr (limitIt) {
-          if constexpr (isXpart)
-          {
-            result = std::max(std::min(result, maxRelX_c), minRelX_c);
-            maxRelX_c -= relInc_c;
-            minRelX_c -= relInc_c;
-          }
-          else
-          {
-            result = std::max(std::min(result, maxRelY_c), minRelY_c);
-          }
-        }
-        dstp[x] = result;
+        for (; x < row_size; x++)
+          dstp[x] = (dst_t)std::max(std::min(BlendRound<true>(r1[x], r2[x], w), maxY), minY);
       }
     }
-
-    if constexpr (limitIt)
-    {
-      if constexpr (!isXpart) {
-        maxRelY = _mm_sub_epi16(maxRelY, relInc);
-        minRelY = _mm_sub_epi16(minRelY, relInc);
-        maxRelY_c -= relInc_c;
-        minRelY_c -= relInc_c;
-      }
+    else {
+      for (; x < row_size; x++)
+        dstp[x] = ConvertMask<OUTK, dst_t>(BlendRound<false>(r1[x], r2[x], w), p);
     }
     dstp += dst_pitch;
-
-  } // for y
+  }
 }
-#endif // INTEL_INTRINSICS
 
 void SimpleResize::SimpleResizeDo_uint8_to_uint16(uint8_t *dstp, int row_size, int height, int dst_pitch,
-  const uint8_t* srcp, int src_row_size, int src_pitch, int bits_per_pixel) {
-  dst_pitch /= sizeof(uint16_t);  // pitch from byte granularity to uint16 for SimpleResizeDo
-#ifdef INTEL_INTRINSICS
-  if (SSE2enabled) {
-    SimpleResizeDo_New<uint8_t, uint16_t, false, 0, true>(dstp, row_size, height, dst_pitch, srcp, src_row_size, src_pitch, bits_per_pixel,
-      row_size, height); // n/a: no limiting in 8->16;
-    return;
-  }
-#endif
-
-  // C: the 8 bit resize of SimpleResizeDo_uint8, the result is scaled to bits_per_pixel, 255 becomes max_pixel_value
-  uint16_t *dstp16 = reinterpret_cast<uint16_t *>(dstp);
-  const unsigned int* pControl = &hControl[0];
-  unsigned char* vWorkYW = (unsigned char *)vWorkY;
-  unsigned int* vOffsetsW = vOffsets;
-  unsigned int* vWeightsW = vWeights;
-  unsigned int last_vOffsetsW = vOffsetsW[height - 1];
-  const int max_pixel_value = (1 << bits_per_pixel) - 1;
-
-  for (int y = 0; y < height; y++)
-  {
-    int CurrentWeight = vWeightsW[y];
-    int invCurrentWeight = 256 - CurrentWeight;
-
-    const uint8_t *srcp1 = srcp + vOffsetsW[y] * src_pitch;
-    // scrp2 is the next line if applicable
-    bool UseNextLine = vOffsetsW[y] < last_vOffsetsW;
-    const uint8_t *srcp2 = UseNextLine ? srcp1 + src_pitch : srcp;
-
-    for (int x = 0; x < src_row_size; x++) {
-      vWorkYW[x] = (srcp1[x] * invCurrentWeight + srcp2[x] * CurrentWeight + 128) >> 8;
-    }
-
-    for (int x = 0; x < row_size; x++) {
-      unsigned int pc;
-      unsigned int offs;
-      if ((x & 1) == 0) { // even
-        pc = pControl[3 * x];
-        offs = pControl[3 * x + 4];
-      }
-      else { // odd
-        pc = pControl[3 * x - 2]; // [3*xeven+1]
-        offs = pControl[3 * x + 2]; // [3*xeven+5]
-      }
-      unsigned int wY1 = pc & 0x0000ffff; //low
-      unsigned int wY2 = pc >> 16; //high
-      int val = (vWorkYW[offs] * wY1 + vWorkYW[offs + 1] * wY2 + 128) >> 8;
-      dstp16[x] = val >= 255 ? max_pixel_value : val << (bits_per_pixel - 8);
-    }
-    dstp16 += dst_pitch;
-  }
+  const uint8_t* srcp, int /*src_row_size*/, int src_pitch, int bits_per_pixel)
+{
+  OutParams p = { bits_per_pixel, 0, true, 0, 0 };
+  ResizeH(srcp, src_pitch);
+  ResizeV<OUT_U16_MASK>(reinterpret_cast<uint16_t *>(dstp), dst_pitch / (int)sizeof(uint16_t), row_size, height, p);
 }
 
 void SimpleResize::SimpleResizeDo_uint8(uint8_t *dstp, int row_size, int height, int dst_pitch,
-  const uint8_t* srcp, int src_row_size, int src_pitch)
+  const uint8_t* srcp, int /*src_row_size*/, int src_pitch)
 {
-
-#ifdef INTEL_INTRINSICS
-  if (SSE2enabled) {
-    SimpleResizeDo_New<uint8_t, uint8_t, false, 0, true>(dstp, row_size, height, dst_pitch, srcp, src_row_size, src_pitch, 8, 
-      row_size, height); // n/a: no limiting in 8->8;
-    return;
-  }
-#endif // INTEL_INTRINSICS
-  // C-only
-  typedef unsigned char src_type;
-  
-  typedef src_type workY_type; // be the same
-
-  const unsigned int* pControl = &hControl[0];
-
-  const src_type * srcp1;
-  const src_type * srcp2;
-  workY_type * vWorkYW = sizeof(workY_type) == 1 ? (workY_type *)vWorkY : (workY_type *)vWorkY2;
-
-  unsigned int* vOffsetsW = vOffsets;
-  unsigned int* vWeightsW = vWeights;
-
-  unsigned int last_vOffsetsW = vOffsetsW[height - 1];
-
-  for (int y = 0; y < height; y++)
-  {
-    int CurrentWeight = vWeightsW[y];
-    int invCurrentWeight = 256 - CurrentWeight;
-
-    srcp1 = srcp + vOffsetsW[y] * src_pitch;
-
-    // srcp2 is the next line to srcp1
-    // fix in 2.7.14.22: srcp2 may reach beyond block
-    // see comment in SimpleResizeDo_New
-    bool UseNextLine = vOffsetsW[y] < last_vOffsetsW;
-    srcp2 = UseNextLine ? srcp1 + src_pitch : srcp; // pitch is uchar/short-aware
-
-    // recovered (and commented) C version as sort of doc
-    for (int x = 0; x < src_row_size; x++) {
-      vWorkYW[x] = (srcp1[x] * invCurrentWeight + srcp2[x] * CurrentWeight + 128) >> 8;
-    }
-    // We've taken care of the vertical scaling, now do horizontal
-    for (int x = 0; x < row_size; x++) {
-      unsigned int pc;
-      unsigned int offs;
-
-      // eax: get data offset in pixels, 1st pixel pair. Control[4]=offs
-      if ((x & 1) == 0) { // even
-        pc = pControl[3 * x];
-        offs = pControl[3 * x + 4];
-      }
-      else { // odd
-        pc = pControl[3 * x - 2]; // [3*xeven+1]
-        offs = pControl[3 * x + 2]; // [3*xeven+5]
-      }
-      unsigned int wY1 = pc & 0x0000ffff; //low
-      unsigned int wY2 = pc >> 16; //high
-      dstp[x] = (vWorkYW[offs] * wY1 + vWorkYW[offs + 1] * wY2 + 128) >> 8;
-    }
-    dstp += dst_pitch;
-  }
-
+  OutParams p = { 8, 0, true, 0, 0 };
+  ResizeH(srcp, src_pitch);
+  ResizeV<OUT_U8>(dstp, dst_pitch, row_size, height, p);
 }
 
-// brand new in 2.5.11.2 -> 2.5.11.22
-// bilinear resizer for vectors as short integer
-// 20181111: In a previous attempt we used MakeVFullSafe<NPELL2> (v2.7.33-) just before the usage of this resized vector set (MFlowXXX).
-// It prevented access violation by limiting vectors pointing out of frame area
-// limit x and y to prevent overflow in pel ref frame indexing
-// valid pref[x;y] is [0..(height<<nLogPel)-1 ; 0..(width<<nLogPel)-1]
-// invalid indexes appeared when enlarging small vector mask to full mask
-
-// Vector validity was checked and were made safe by limiting them, since during the resize operation some vectors can point out of the valid frame dimensions.
-// When enlarging the X part of the vectors, they may point to negative X positions on the left or beyond the rightmost pixel on the right.
-// When enlarging the Y part of the vectors, they may point to negative Y positions at the top or below the most bottom line
-// These vectors when converted to source pixel memory addresses will couse out-of-buffer access violation exceptions.
-// Though the vectors are enlarged to frame size, they may point to an enlarged (frame size << nPel) reference frame, the limits should
-// take nPel into account.
+// Vector components (x or y, pel units). The upsized field may point out of the frame (the grid can be larger
+// than the frame, the bilinear blend of the edge blocks), such vectors would address the reference frame out of
+// its buffer in MFlow / MFlowInter / MFlowFps / MFlowBlur: they are limited to the real_width x real_height frame,
+// in pel units ((size << nPelLog2) - 1 at most).
 void SimpleResize::SimpleResizeDo_int16(short *dstp, int row_size, int height, int dst_pitch,
-  const short* srcp, int src_row_size, int src_pitch, int nPel, bool isXpart, int real_width, int real_height)
+  const short* srcp, int /*src_row_size*/, int src_pitch, int nPel, bool isXpart, int real_width, int real_height)
 {
-  const bool limitVectors = true;
-
-#ifdef INTEL_INTRINSICS
-  if (SSE2enabled) {
-    if (limitVectors)
-    {
-      if (isXpart) {
-        if (nPel == 1)
-          SimpleResizeDo_New<short, short, true, 1, true>((uint8_t *)dstp, row_size, height, dst_pitch, (uint8_t *)srcp, src_row_size, src_pitch, 16, real_width, real_height);
-        else if (nPel == 2)
-          SimpleResizeDo_New<short, short, true, 2, true>((uint8_t *)dstp, row_size, height, dst_pitch, (uint8_t *)srcp, src_row_size, src_pitch, 16, real_width, real_height);
-        else if (nPel == 4)
-          SimpleResizeDo_New<short, short, true, 4, true>((uint8_t *)dstp, row_size, height, dst_pitch, (uint8_t *)srcp, src_row_size, src_pitch, 16, real_width, real_height);
-      }
-      else {
-        if (nPel == 1)
-          SimpleResizeDo_New<short, short, true, 1, false>((uint8_t *)dstp, row_size, height, dst_pitch, (uint8_t *)srcp, src_row_size, src_pitch, 16, real_width, real_height);
-        else if (nPel == 2)
-          SimpleResizeDo_New<short, short, true, 2, false>((uint8_t *)dstp, row_size, height, dst_pitch, (uint8_t *)srcp, src_row_size, src_pitch, 16, real_width, real_height);
-        else if (nPel == 4)
-          SimpleResizeDo_New<short, short, true, 4, false>((uint8_t *)dstp, row_size, height, dst_pitch, (uint8_t *)srcp, src_row_size, src_pitch, 16, real_width, real_height);
-      }
-    }
-    else
-    {
-      // we really do not have yet int16->int16 resize which needs no limiting, but for the sake of completeness
-      SimpleResizeDo_New<short, short, false, 0, true>((uint8_t *)dstp, row_size, height, dst_pitch, (uint8_t *)srcp, src_row_size, src_pitch, 16, real_width, real_height);
-    }
-
-    return;
-  }
-#endif // INTEL_INTRINSICS
-  
-  // C version
-  const unsigned int* pControl = &hControl[0];
-
-  const  short* srcp1;
-  const  short* srcp2;
-  short* vWorkYW = vWorkY2;
-
-  unsigned int* vOffsetsW = vOffsets;
-
-  unsigned int* vWeightsW = vWeights;
-
-  unsigned int last_vOffsetsW = vOffsetsW[height - 1];
-
-  // vector limits as in SimpleResizeDo_New: a vector must not point outside the real_width x real_height frame
-  const int nPelLog2 = nPel == 1 ? 0 : nPel == 2 ? 1 : nPel == 4 ? 2 : 0;
-
-  for (int y = 0; y < height; y++)
-  {
-    int CurrentWeight = vWeightsW[y];
-    int invCurrentWeight = 256 - CurrentWeight;
-
-    srcp1 = srcp + vOffsetsW[y] * src_pitch;
-
-    // fix in 2.7.14.22: srcp2 may reach beyond block
-    // see comment in SimpleResizeDo_New
-    bool UseNextLine = vOffsetsW[y] < last_vOffsetsW;
-    srcp2 = UseNextLine ? srcp1 + src_pitch : srcp; // pitch is uchar/short-aware
-
-    // recovered (and commented) C version as sort of doc
-    for (int x = 0; x < src_row_size; x++) {
-      vWorkYW[x] = (srcp1[x] * invCurrentWeight + srcp2[x] * CurrentWeight + 128) >> 8;
-    }
-    // We've taken care of the vertical scaling, now do horizontal
-    for (int x = 0; x < row_size; x++) {
-      unsigned int pc;
-      unsigned int offs;
-      if ((x & 1) == 0) { // even
-        pc = pControl[3 * x];
-        offs = pControl[3 * x + 4];
-      }
-      else { // odd
-        pc = pControl[3 * x - 2]; // [3*xeven+1]
-        offs = pControl[3 * x + 2]; // [3*xeven+5]
-      }
-      unsigned int wY1 = pc & 0x0000ffff; //low
-      unsigned int wY2 = pc >> 16; //high
-      short result = (vWorkYW[offs] * wY1 + vWorkYW[offs + 1] * wY2 + 128) >> 8;
-      if (limitVectors) {
-        const int pos = isXpart ? x : y;
-        const int real_size = isXpart ? real_width : real_height;
-        result = (short)std::max(std::min((int)result, ((real_size - pos) << nPelLog2) - 1), -(pos << nPelLog2));
-      }
-      dstp[x] = result;
-    }
-    dstp += dst_pitch;
-  }
-}
-
-
-// YV12
-
-// For each horizontal output pair of pixels there are 2 qword masks followed by 2 int
-// offsets. The 2 masks are the weights to be used for the luma and chroma, respectively.
-// Each mask contains LeftWeight1, RightWeight1, LeftWeight2, RightWeight2. So a pair of pixels
-// will later be processed each pass through the horizontal resize loop.  I think with my
-// current math the Horizontal Luma and Chroma contains the same values but since I may have screwed it
-// up I'll leave it this way for now. Vertical chroma is different.
-
-// Note - try just using the luma calcs for both, seem to be the same. (It was not correct for right edge! - Fizick)
-
-// The weights are scaled 0-256 and the left and right weights will sum to 256 for each pixel.
-
-void SimpleResize::InitTables(void)
-{
-  int i;
-  int j;
-  int k;
-  int wY1;
-  int wY2;
-
-  // First set up horizontal table, use for both luma & chroma since 
-  // it seems to have the same equation.
-  // We will generate these values in pairs, mostly because that's the way
-  // I wrote it for YUY2 above.
-
-  for (i = 0; i < newwidth; i += 2)
-  {
-    // first make even pixel control
-    j = i * 256 * (oldwidth) / (newwidth)+(128 * oldwidth) / newwidth - 128;//  wrong scale fixed by Fizick
-    if (j < 0) j = 0; // added by Fizick
-
-    k = j >> 8;
-    wY2 = j - (k << 8);				// luma weight of right pixel
-    wY1 = 256 - wY2;				// luma weight of left pixel
-
-    if (k > oldwidth - 2)
-    {
-      hControl[i * 3 + 4] = oldwidth - 1;	 //	point to last byte
-      hControl[i * 3] = 0x00000100;    // use 100% of rightmost Y
-    }
-    else
-    {
-      hControl[i * 3 + 4] = k;			// pixel offset
-      hControl[i * 3] = wY2 << 16 | wY1; // luma weights
-    }
-
-    // now make odd pixel control
-    j = (i + 1) * 256 * (oldwidth) / (newwidth)+(128 * oldwidth) / newwidth - 128;// wrong scale fixed by Fizick - 
-    if (j < 0) j = 0; // added by Fizick
-
-    k = j >> 8;
-    wY2 = j - (k << 8);				// luma weight of right pixel
-    wY1 = 256 - wY2;				// luma weight of left pixel
-
-    if (k > oldwidth - 2)
-    {
-      hControl[i * 3 + 5] = oldwidth - 1;	 //	point to last byte
-      hControl[i * 3 + 1] = 0x00000100;    // use 100% of rightmost Y
-    }
-    else
-    {
-      hControl[i * 3 + 5] = k;			// pixel offset
-      hControl[i * 3 + 1] = wY2 << 16 | wY1; // luma weights
-    }
-  }
-
-  hControl[newwidth * 3 + 4] = 2 * (oldwidth - 1);		// give it something to prefetch at end
-  hControl[newwidth * 3 + 5] = 2 * (oldwidth - 1);		// "
-
-  // Next set up vertical tables. The offsets are measured in lines and will be mult
-  // by the source pitch later .
-
-  // For YV12 we need separate Luma and chroma tables
-  // First Luma Table
-  //
-  /* PF todo check it is OK? (does not seem to be symmetric at the beginning and the end)
-    vOffsetsW[0x0000]	0x00000000
-    vOffsetsW[0x0001]	0x00000000
-    vOffsetsW[0x0002]	0x00000000
-    vOffsetsW[0x0003]	0x00000000
-    vOffsetsW[0x0004]	0x00000000
-    vOffsetsW[0x0005]	0x00000000
-    vOffsetsW[0x0006]	0x00000001
-    vOffsetsW[0x0007]	0x00000001
-    vOffsetsW[0x0008]	0x00000001
-    vOffsetsW[0x0009]	0x00000001
-    vOffsetsW[0x000a]	0x00000002
-    vOffsetsW[0x000b]	0x00000002
-    vOffsetsW[0x000c]	0x00000002
-    vOffsetsW[0x000d]	0x00000002
-    vOffsetsW[0x000e]	0x00000003
-    vOffsetsW[0x000f]	0x00000003
-      ...
-    vOffsetsW[0x10d9]	0x00000435
-    vOffsetsW[0x10da]	0x00000436
-    vOffsetsW[0x10db]	0x00000436
-    vOffsetsW[0x10dc]	0x00000436
-    vOffsetsW[0x10dd]	0x00000436
-    vOffsetsW[0x10de]	0x00000437
-    vOffsetsW[0x10df]	0x00000437
-      */
-
-
-
-
-
-  for (i = 0; i < newheight; ++i)
-  {
-    j = i * 256 * (oldheight) / (newheight)+(128 * oldheight) / newheight - 128; // Fizick
-    if (j < 0) j = 0; // added by Fizick
-
-    k = j >> 8;
-    if (k > oldheight - 2) { k = oldheight - 1; j = k << 8; } // added by Fizick
-    vOffsets[i] = k;
-    wY2 = j - (k << 8);
-    vWeights[i] = wY2;				// weight to give to 2nd line
-  }
+  const int nPelLog2 = nPel == 4 ? 2 : nPel == 2 ? 1 : 0;
+  OutParams p = { 16, nPelLog2, isXpart, real_width, real_height };
+  ResizeH(srcp, src_pitch);
+  ResizeV<OUT_VECTOR>(dstp, dst_pitch, row_size, height, p);
 }

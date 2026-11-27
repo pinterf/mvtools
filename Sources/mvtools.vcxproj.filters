@@ -112,6 +112,7 @@
     <ClCompile Include="PlaneOfBlocks.cpp" />
     <ClCompile Include="SADFunctions.cpp" />
     <ClCompile Include="SimpleResize.cpp" />
+    <ClCompile Include="SimpleResize_avx2.cpp" />
     <ClCompile Include="Variance.cpp" />
     <ClCompile Include="Interface.cpp">
       <Filter>Filters</Filter>
