@@ -342,7 +342,7 @@ PVideoFrame __stdcall MVFlow::GetFrame(int n, IScriptEnvironment* env)
 
     // upsize (bilinear interpolate) vector masks to fullframe size
 
-    const int nPel = 1;
+    // the vectors are in pel units (the finest plane is the frame size << nPel): the limits scale with nPel
     upsizer->SimpleResizeDo_int16(VXFullY, nWidthP, nHeightP, VPitchY, VXSmallY, nBlkXP, nBlkXP, nPel, true, nWidth, nHeight);
     upsizer->SimpleResizeDo_int16(VYFullY, nWidthP, nHeightP, VPitchY, VYSmallY, nBlkXP, nBlkXP, nPel, false, nWidth, nHeight);
     if (!isGrey) {
