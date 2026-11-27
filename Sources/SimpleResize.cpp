@@ -79,14 +79,9 @@ SimpleResize::~SimpleResize()
 }
 
 #ifdef INTEL_INTRINSICS
-template<int cpuflags>
+// selector ? a : b, per byte (the selector bytes are 0x00 or 0xFF); SSE2 (the file is compiled for SSE2 only)
 static MV_FORCEINLINE __m128i simd_blend_epi8(__m128i const &selector, __m128i const &a, __m128i const &b) {
-  if constexpr(cpuflags >= CPUF_SSE4_1) {
-    return _mm_blendv_epi8(b, a, selector);
-  }
-  else {
-    return _mm_or_si128(_mm_and_si128(selector, a), _mm_andnot_si128(selector, b));
-  }
+  return _mm_or_si128(_mm_and_si128(selector, a), _mm_andnot_si128(selector, b));
 }
 
 // Intrinsics by PF
@@ -387,8 +382,7 @@ void SimpleResize::SimpleResizeDo_New(uint8_t *dstp8, int row_size, int height, 
         result = _mm_slli_epi16(result, bits_per_pixel - 8); // scale 8 bits to bits_per_pixel
         // ensure that over max mask value returns 16 bit max_pixel_value
         // original values==255 have to be max_pixel_value, shift is not exact enough
-        // this could be CPUF_SSE4_1, but we have only SSE2 here
-        result = simd_blend_epi8<CPUF_SSE2>(mask_max, result, _mm_set1_epi16((1 << bits_per_pixel) - 1));
+        result = simd_blend_epi8(mask_max, result, _mm_set1_epi16((1 << bits_per_pixel) - 1));
         _mm_storel_epi64(reinterpret_cast<__m128i *>(&dstp[x]), result);
 
       }
