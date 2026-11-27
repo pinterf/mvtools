@@ -122,13 +122,15 @@ void CheckAndPadMaskSmall_BF(BYTE *MaskSmallB, BYTE *MaskSmallF, int nBlkXP, int
 }
 
 
-void MakeVectorOcclusionMaskTime(MVClip &mvClip, int nBlkX, int nBlkY, double dMaskNormFactor, double fGamma, int nPel, uint8_t * occMask, int occMaskPitch, int time256, int blkSizeX, int blkSizeY)
+void MakeVectorOcclusionMaskTime(MVClip &mvClip, int nBlkX, int nBlkY, double dMaskNormFactor, double fGamma, int nPel, uint8_t * occMask, int occMaskPitch, int time256, int nBlkStepX, int nBlkStepY)
 {	// analyse vectors field to detect occlusion
   // fix: 2.7.19.22: use occMaskPitch instead of nBlkX (result of 30 hours debug)
   // or else we have random garbage on bottom right part
-  MemZoneSet(occMask, 0, nBlkX, nBlkY, 0, 0, occMaskPitch); 
-  int time4096X = time256*16/blkSizeX;
-  int time4096Y = time256*16/blkSizeY;
+  MemZoneSet(occMask, 0, nBlkX, nBlkY, 0, 0, occMaskPitch);
+  // v * time4096 / 4096: the vector moved to the intermediate time, in blocks. The vectors are in pel units and the
+  // blocks are nBlkStep (blksize - overlap) apart, so the factor is time256/256 / (nBlkStep * nPel), as in MakeSADMaskTime
+  int time4096X = time256*16/(nBlkStepX*nPel);
+  int time4096Y = time256*16/(nBlkStepY*nPel);
 #if defined(INTEL_INTRINSICS) && !defined(_M_X64)
   _mm_empty ();
 #endif
