@@ -47,6 +47,11 @@ Change log
     (luma: fixed in 2.7.19.22, the chroma height was still taken from the vector clip). Since the original code.
   - Fix: MMask: kind other than 0..5 gave an uninitialized mask; error now.
   - Doc: MMask: the time parameter (kind=1, 2) added; kind=3, 4, 5 are scaled by ml (x*100/ml+128, since 2.5.11.22).
+  - MFlowFps mask=0 (and mask=2 without usable extra vector frames) with pel=1: every pixel is fetched with its own
+    vector. The paired pel=1 code fetched the odd pixel with the even pixel's vector (an intended approximation for
+    speed in the original code, when the per-pixel loop was costly): 2-3 % of the pixels differed
+    at the edges of the moving areas (8 bit SD: mean 0.11-0.14 LSB, up to 220). The flow kernel is 23-35 % slower
+    there, the MFlowFps total 4-7 %.
 
 - 2.7.49 (20261114)
   - Fix: MScaleVect crashed (access violation) on vector clips made with divide>0 (MAnalyse, MRecalculate), modes 0 and 1.

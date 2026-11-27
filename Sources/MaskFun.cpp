@@ -850,7 +850,9 @@ void FlowInterSimple(
 {
   if (nPel == 1)
   {
-    FlowInterSimple_Pel1<pixel_t>(
+    // every pixel with its own vector (up to 2.7.49 pel=1 had a paired version: the odd pixel was fetched with the
+    // even pixel's vector, 2-3 % of the pixels differed at the edges of the moving areas)
+    FlowInterSimple_NPel<pixel_t, 0>(
       pdst, dst_pitch, prefB, prefF, ref_pitch,
       VXFullB, VXFullF, VYFullB, VYFullF, MaskB, MaskF,
       VPitch, width, height, time256
