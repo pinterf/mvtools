@@ -2383,6 +2383,10 @@ Planar2Interleaved() # convert back to normal interleave YUY2
             was not covered by whole blocks (no edge blocks), the mask was written with the wrong row length.
             Since 2.5.11.20, when modes 6-8 were added.
         </li>
+        <li>
+            Fix: MBlockFps crashed on bad vectors (scene change) on hosts without frame property support (AviSynth 2.6,
+            AviSynth+ before interface V8).
+        </li>
     </ul>
 
     <p>2.7.49 (20261114)</p>

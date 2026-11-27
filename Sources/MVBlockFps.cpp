@@ -1199,7 +1199,7 @@ PVideoFrame __stdcall MVBlockFps::GetFrame(int n, IScriptEnvironment* env)
   else // bad
   {
     PVideoFrame src = child->GetFrame(nleft, env); // it is easy to use child here - v2.0
-    env->copyFrameProps(src, dst); // frame property support
+    if (has_at_least_v8) env->copyFrameProps(src, dst); // frame property support (interface V8+)
 
     if (blend) //let's blend src with ref frames like ConvertFPS
     {
