@@ -38,6 +38,15 @@ Change log
     Against an exact bilinear reference: always the correctly rounded value (max error 0.5).
     Horizontal pass on the block grid rows only, then a streaming vertical pass; SSE2, new AVX2 and NEON code
     (same results as C). Upsizer 3-4x faster; MFlowFps 25->60 on SD: total run time -8 .. -15 %.
+  - Fix: MMask kind=1 (SAD): the mask depended on thSCD1: thSCD1 above 16320 (e.g. 99999 to switch off the scene
+    change detection) made it about 4x stronger. The normalization took the scaled thSCD1 / thSCD1, the scaling
+    clamps thSCD1 first; now a fixed reference is scaled (MVClip::ScaleSADFrom8x8). Since 2.7.17.22.
+    Only thSCD1 above 16320 was affected: with the default (400) and the usual values the mask was right
+    (up to rounding steps of the scaling) and is unchanged.
+  - Fix: MMask: the chroma below the vector frame was not filled when the input clip is taller than the vector clip
+    (luma: fixed in 2.7.19.22, the chroma height was still taken from the vector clip). Since the original code.
+  - Fix: MMask: kind other than 0..5 gave an uninitialized mask; error now.
+  - Doc: MMask: the time parameter (kind=1, 2) added; kind=3, 4, 5 are scaled by ml (x*100/ml+128, since 2.5.11.22).
 
 - 2.7.49 (20261114)
   - Fix: MScaleVect crashed (access violation) on vector clips made with divide>0 (MAnalyse, MRecalculate), modes 0 and 1.

@@ -73,6 +73,7 @@ public :
    MV_FORCEINLINE int GetHPadding() const { return nHPadding; }
    MV_FORCEINLINE int GetVPadding() const { return nVPadding; }
    MV_FORCEINLINE sad_t GetThSCD1() const { return nSCD1; }
+   sad_t ScaleSADFrom8x8(sad_t sad) const; // a SAD of the thSCD1 scale (8x8 block, 8 bit) to this clip's scale
    MV_FORCEINLINE int GetThSCD2() const { return nSCD2; }
    MV_FORCEINLINE const FakeBlockData& GetBlock(int nLevel, int nBlk) const { return GetPlane(nLevel)[nBlk]; }
    bool IsUsable(sad_t nSCD1_, int nSCD2_) const;

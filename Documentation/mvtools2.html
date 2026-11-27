@@ -1179,6 +1179,7 @@ MDegrain1(super, bv, fv, thSAD=400)</pre>
 	float ml (100),
 	float gamma (1.0),
 	int   kind (0),
+	float time (100),
 	int   Ysc (0),
 	int   thSCD1,
 	int   thSCD2,
@@ -1197,9 +1198,9 @@ MDegrain1(super, bv, fv, thSAD=400)</pre>
         <tr><td><b>0</b></td><td><b>Motion</b><br />Creates motion mask from the motion vectors length. It builds a better mask than <code>MotionMask</code> function of MaskTools plugin because motion vectors are a lot more reliable than the algorithm of MotionMask. Mask value 0 means no motion at all (the length of the motion vector is null). The longer vector length, the larger mask value (saturated to 255), the scale is defined by <var>ml</var>.</td></tr>
         <tr><td><b>1</b></td><td><b>SAD</b><br />Allows to build a mask of the SAD (sum of absolute differences) values instead of the vectors' length. It can be useful to find problem areas with bad motion estimation. Internal factor <var>blksize</var>*<var>blksizeV</var>/4 is used for normalization of scale <var>ml</var>.</td></tr>
         <tr><td><b>2</b></td><td><b>Occlusion</b><br />Allows to build a occlusion mask (bad blocks due to rupture, tensile). Currently, some normalized sum of positive blocks motion differences is used. It can be scaled with <var>ml</var>.</td></tr>
-        <tr><td><b>3</b></td><td><b>Horizontal</b><br />Allows to build a mask of horizontal component of motion vector in pel units plus 128. Scaled factors are not used.</td></tr>
-        <tr><td><b>4</b></td><td><b>Vertical</b><br />Allows to build a mask of vertical component of motion vector in pel units plus 128. Scaled factors are not used.</td></tr>
-        <tr><td><b>5</b></td><td><b>Colormap</b><br />Motion colormap as x, y components of motion vector shown in U, V color planes (in pel units plus 128, scaled factors are not used).</td></tr>
+        <tr><td><b>3</b></td><td><b>Horizontal</b><br />Allows to build a mask of horizontal component of motion vector in pel units plus 128 (with <var>ml</var>=100; in general x*100/<var>ml</var>+128, limited to 0..255).</td></tr>
+        <tr><td><b>4</b></td><td><b>Vertical</b><br />Allows to build a mask of vertical component of motion vector in pel units plus 128 (with <var>ml</var>=100; in general y*100/<var>ml</var>+128, limited to 0..255).</td></tr>
+        <tr><td><b>5</b></td><td><b>Colormap</b><br />Motion colormap as x, y components of motion vector shown in U, V color planes (in pel units plus 128 with <var>ml</var>=100, scaled as for kind 3 and 4).</td></tr>
     </table>
     <p class="var">ml</p>
     <p>
@@ -1213,6 +1214,9 @@ MDegrain1(super, bv, fv, thSAD=400)</pre>
         Defines the exponent of relation output to input.
         1.0 implies a linear relation, whereas 2.0 gives a quadratic relation.
     </p>
+    <p class="var">time</p>
+    <p>Time position in percent (0.0 to 100.0) for kind=1 (SAD) and kind=2 (occlusion): the mask is moved
+    to this intermediate time along the vectors. Default 100 (the full vector). The other kinds do not use it.</p>
     <p class="var">Ysc</p>
     <p>This is the value taken by the mask on scene change.</p>
 
@@ -2433,6 +2437,23 @@ Planar2Interleaved() # convert back to normal interleave YUY2
             Against an exact bilinear reference: always the correctly rounded value (max error 0.5).
             Horizontal pass on the block grid rows only, then a streaming vertical pass; SSE2, new AVX2 and NEON code
             (same results as C). Upsizer 3-4x faster; MFlowFps 25-&gt;60 on SD: total run time -8 .. -15 %.
+        </li>
+        <li>
+            Fix: MMask kind=1 (SAD): the mask depended on thSCD1: thSCD1 above 16320 (e.g. 99999 to switch off the scene
+            change detection) made it about 4x stronger. The normalization took the scaled thSCD1 / thSCD1, the scaling
+            clamps thSCD1 first; now a fixed reference is scaled (MVClip::ScaleSADFrom8x8). Since 2.7.17.22.
+            Only thSCD1 above 16320 was affected: with the default (400) and the usual values the mask was right
+            (up to rounding steps of the scaling) and is unchanged.
+        </li>
+        <li>
+            Fix: MMask: the chroma below the vector frame was not filled when the input clip is taller than the vector clip
+            (luma: fixed in 2.7.19.22, the chroma height was still taken from the vector clip). Since the original code.
+        </li>
+        <li>
+            Fix: MMask: kind other than 0..5 gave an uninitialized mask; error now.
+        </li>
+        <li>
+            Doc: MMask: the time parameter (kind=1, 2) added; kind=3, 4, 5 are scaled by ml (x*100/ml+128, since 2.5.11.22).
         </li>
     </ul>
 

@@ -59,14 +59,7 @@ MVClip::MVClip(const PClip &vectors, sad_t _nSCD1, int _nSCD2, IScriptEnvironmen
 
    // SCD thresholds
    // when nScd was 999999 (called from MRecalc) then this one would overflow at bits >= 12!
-    nSCD1 = std::min(_nSCD1, 8*8*(255-0)); // max for 8 bits, normalized to 8x8 blocksize, avoid overflow later
-    if (pixelsize == 2)
-        nSCD1 = sad_t(nSCD1 / 255.0 * ((1 << bits_per_pixel) - 1));
-    nSCD1 = (uint64_t)nSCD1 * (nBlkSizeX * nBlkSizeY) / (8 * 8); // this is normalized to 8x8 block sizes
-    if (pAnalyseFilter->IsChromaMotion()) {
-      nSCD1 += ScaleSadChroma(nSCD1 * 2, chromaSADScale) / 4; // base: YV12
-      // nSCD1 += nSCD1 / (xRatioUV * yRatioUV) * 2; // Old method: *2: two additional planes: UV
-    }
+    nSCD1 = ScaleSADFrom8x8(std::min(_nSCD1, 8*8*(255-0))); // max for 8 bits, normalized to 8x8 blocksize, avoid overflow later
 
    // Threshold which sets how many blocks have to change for the frame to be considered as a scene change. 
    // It is ranged from 0 to 255, 0 meaning 0 %, 255 meaning 100 %. Default is 130 (which means 51 %).
@@ -261,6 +254,18 @@ void	MVClip::use_ref_frame (PVideoFrame &ref, bool &usable_flag, PClip &super, i
 }
 
 
+
+// A SAD given for an 8x8 block, 8 bit luma (the thSCD1 scale) to the SAD scale of these vectors: bit depth,
+// block size and the chroma part (base: YV12)
+sad_t MVClip::ScaleSADFrom8x8(sad_t sad) const
+{
+  if (pixelsize == 2)
+    sad = sad_t(sad / 255.0 * ((1 << bits_per_pixel) - 1));
+  sad = (uint64_t)sad * (nBlkSizeX * nBlkSizeY) / (8 * 8); // this is normalized to 8x8 block sizes
+  if (IsChromaMotion())
+    sad += ScaleSadChroma(sad * 2, chromaSADScale) / 4; // base: YV12
+  return sad;
+}
 
 bool  MVClip::IsUsable(sad_t nSCD1_, int nSCD2_) const
 {

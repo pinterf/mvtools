@@ -50,7 +50,12 @@ MVMask::MVMask(
   fMaskNormFactor2 = fMaskNormFactor*fMaskNormFactor;
   
   // base: YY12 luma+chroma 8x8 -> 2, proportionally bigger with ((1<<bits_per_pixel)-8) and (nBlkSizeX*nBlkSizeY)
-  fSADMaskNormFactor = (double)mvClip.GetThSCD1() / nSCD1 / 3 * 8*8 * 2; // 2.7.17.22 correction for YV16/YV24 (4:2:2/4:4:4)
+  // The SAD scale of the format (bit depth, block size, chroma part; 2.7.17.22 correction for YV16/YV24), taken from
+  // the scaling of a fixed 8x8 8 bit reference SAD. 2.7.17.22-2.7.49 it was the scaled thSCD1 / thSCD1, which
+  // depends on thSCD1: thSCD1 > 16320 is clamped before the scaling (e.g. 99999 to switch off the scene change
+  // detection made the mask about 4x stronger), thSCD1=0 gave 0 / 0.
+  constexpr sad_t sadRef = 8 * 8 * 255;
+  fSADMaskNormFactor = (double)mvClip.ScaleSADFrom8x8(sadRef) / sadRef / 3 * 8*8 * 2;
 
 //	nLengthMax = pow((double(ml),gm);
 
@@ -60,6 +65,8 @@ MVMask::MVMask(
   fHalfGamma = fGamma*0.5f;
 
   kind = _kind; // inplace of showsad
+  if (kind < 0 || kind > 5)
+    env->ThrowError("MMask: kind must be 0 to 5");
 
   if (_time100 < 0 || _time100 > 100)
     env->ThrowError("MMask: time must be 0.0 to 100.0");
@@ -111,7 +118,7 @@ MVMask::MVMask(
       if ((nWidthB % (1 << maskclip_xLogRatioUV) != 0) || (nHeightB % (1 << maskclip_yLogRatioUV) != 0))
         env->ThrowError("MMask: input clip width or height is not appropriate for subsampling");
 
-      nHeightUV = nHeight >> maskclip_yLogRatioUV;
+      nHeightUV = maskclip_nHeight >> maskclip_yLogRatioUV; // the output (input clip) size, as the luma and the width
       nWidthUV = maskclip_nWidth >> maskclip_xLogRatioUV;
       nHeightBUV = nHeightB >> maskclip_yLogRatioUV;
       nWidthBUV = nWidthB >> maskclip_xLogRatioUV;
