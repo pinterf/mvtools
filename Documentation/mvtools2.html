@@ -2392,6 +2392,11 @@ Planar2Interleaved() # convert back to normal interleave YUY2
             the out-of-frame limit of the upsized vectors was computed for pel=1 (1/2 or 1/4 of the allowed length).
             Since 2.7.35 (MFlow had no out-of-frame limit before).
         </li>
+        <li>
+            Fix: MFlowInter accepted forward vectors with an absolute frame reference (MAnalyse delta&lt;0) and gave wrong
+            output; it reports an error now, as for the backward vectors. The check tested the backward vectors twice
+            (since 2.5.11.20).
+        </li>
     </ul>
 
     <p>2.7.49 (20261114)</p>

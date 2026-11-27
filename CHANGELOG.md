@@ -10,6 +10,9 @@ Change log
   - Fix: MFlow with pel=2 or 4 squeezed the picture near the frame edge where the vectors point out of the frame:
     the out-of-frame limit of the upsized vectors was computed for pel=1 (1/2 or 1/4 of the allowed length).
     Since 2.7.35 (MFlow had no out-of-frame limit before).
+  - Fix: MFlowInter accepted forward vectors with an absolute frame reference (MAnalyse delta<0) and gave wrong
+    output; it reports an error now, as for the backward vectors. The check tested the backward vectors twice
+    (since 2.5.11.20).
 
 - 2.7.49 (20261114)
   - Fix: MScaleVect crashed (access violation) on vector clips made with divide>0 (MAnalyse, MRecalculate), modes 0 and 1.
