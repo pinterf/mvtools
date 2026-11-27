@@ -602,8 +602,10 @@ PVideoFrame __stdcall MVBlockFps::GetFrame(int n, IScriptEnvironment* env)
   // processing size and block counts (see edge_ext)
   int nWidth_B = nBlkXE*(nBlkSizeX - nOverlapX) + nOverlapX;
   int nHeight_B = nBlkYE*(nBlkSizeY - nOverlapY) + nOverlapY;
-  int nHeightUV = nHeightE / yRatioUVs[1];
-  int nWidthUV = nWidthE / xRatioUVs[1];
+  // chroma size of the block grid frame (edge_ext); the members nHeightUV/nWidthUV are the real
+  // frame size, used where dst itself is written (blend fallback on bad vectors)
+  int nHeightEUV = nHeightE / yRatioUVs[1];
+  int nWidthEUV = nWidthE / xRatioUVs[1];
 
 #if defined(INTEL_INTRINSICS) && !defined(_M_X64)
   _mm_empty();  // paranoya
@@ -886,17 +888,17 @@ PVideoFrame __stdcall MVBlockFps::GetFrame(int n, IScriptEnvironment* env)
               if (pixelsize_super == 1)
                 Blend<uint8_t>(pDst[p], pSrc[p], pRef[p],
                   p == 0 ? nBlkSizeY : nBlkSizeY_UV,
-                  p == 0 ? nWidthE - nBlkSizeX*nBlkXE : nWidthUV - nBlkSizeX_UV*nBlkXE,
+                  p == 0 ? nWidthE - nBlkSizeX*nBlkXE : nWidthEUV - nBlkSizeX_UV*nBlkXE,
                   nDstPitches[p], nSrcPitches[p], nRefPitches[p], time256, cpuFlags);
               else if (pixelsize_super == 2)
                 Blend<uint16_t>(pDst[p], pSrc[p], pRef[p],
                   p == 0 ? nBlkSizeY : nBlkSizeY_UV,
-                  p == 0 ? nWidthE - nBlkSizeX*nBlkXE : nWidthUV - nBlkSizeX_UV*nBlkXE,
+                  p == 0 ? nWidthE - nBlkSizeX*nBlkXE : nWidthEUV - nBlkSizeX_UV*nBlkXE,
                   nDstPitches[p], nSrcPitches[p], nRefPitches[p], time256, cpuFlags);
               else if (pixelsize_super == 4)
                 Blend<float>(pDst[p], pSrc[p], pRef[p],
                   p == 0 ? nBlkSizeY : nBlkSizeY_UV,
-                  p == 0 ? nWidthE - nBlkSizeX * nBlkXE : nWidthUV - nBlkSizeX_UV * nBlkXE,
+                  p == 0 ? nWidthE - nBlkSizeX * nBlkXE : nWidthEUV - nBlkSizeX_UV * nBlkXE,
                   nDstPitches[p], nSrcPitches[p], nRefPitches[p], time256, cpuFlags);
             }
           }
@@ -928,18 +930,18 @@ PVideoFrame __stdcall MVBlockFps::GetFrame(int n, IScriptEnvironment* env)
         if (needProcessPlanes[p]) {
           if (pixelsize_super == 1)
             Blend<uint8_t>(pDst[p], pSrc[p], pRef[p],
-              p == 0 ? nHeightE - nBlkSizeY*nBlkYE : nHeightUV - nBlkSizeY_UV*nBlkYE,
-              p == 0 ? nWidthE : nWidthUV,
+              p == 0 ? nHeightE - nBlkSizeY*nBlkYE : nHeightEUV - nBlkSizeY_UV*nBlkYE,
+              p == 0 ? nWidthE : nWidthEUV,
               nDstPitches[p], nSrcPitches[p], nRefPitches[p], time256, cpuFlags);
           else if (pixelsize_super == 2)
             Blend<uint16_t>(pDst[p], pSrc[p], pRef[p],
-              p == 0 ? nHeightE - nBlkSizeY*nBlkYE : nHeightUV - nBlkSizeY_UV*nBlkYE,
-              p == 0 ? nWidthE : nWidthUV,
+              p == 0 ? nHeightE - nBlkSizeY*nBlkYE : nHeightEUV - nBlkSizeY_UV*nBlkYE,
+              p == 0 ? nWidthE : nWidthEUV,
               nDstPitches[p], nSrcPitches[p], nRefPitches[p], time256, cpuFlags);
           else if (pixelsize_super == 4)
             Blend<float>(pDst[p], pSrc[p], pRef[p],
-              p == 0 ? nHeightE - nBlkSizeY * nBlkYE : nHeightUV - nBlkSizeY_UV * nBlkYE,
-              p == 0 ? nWidthE : nWidthUV,
+              p == 0 ? nHeightE - nBlkSizeY * nBlkYE : nHeightEUV - nBlkSizeY_UV * nBlkYE,
+              p == 0 ? nWidthE : nWidthEUV,
               nDstPitches[p], nSrcPitches[p], nRefPitches[p], time256, cpuFlags);
         }
       }
@@ -961,21 +963,21 @@ PVideoFrame __stdcall MVBlockFps::GetFrame(int n, IScriptEnvironment* env)
               pSrc[p] + pixelsize_super *(p == 0 ? nWidth_B : nWidth_B_UV),   // -"-
               pRef[p] + pixelsize_super *(p == 0 ? nWidth_B : nWidth_B_UV),   // -"-
               p == 0 ? nHeight_B : nHeight_B_UV, // P.F. nHeight_B is enough, bottom will take care of buttom right edge
-              p == 0 ? nWidthE - nWidth_B : nWidthUV - nWidth_B_UV,
+              p == 0 ? nWidthE - nWidth_B : nWidthEUV - nWidth_B_UV,
               nDstPitches[p], nSrcPitches[p], nRefPitches[p], time256, cpuFlags);
           else if (pixelsize_super == 2)
             Blend<uint16_t>(pDst[p] + pixelsize_super *(p == 0 ? nWidth_B : nWidth_B_UV),   // PF 161115 nWidth_B / xRatioUV instead of 0 for UV (2.5.11.22 bug)
               pSrc[p] + pixelsize_super *(p == 0 ? nWidth_B : nWidth_B_UV),   // -"-
               pRef[p] + pixelsize_super *(p == 0 ? nWidth_B : nWidth_B_UV),   // -"-
               p == 0 ? nHeight_B : nHeight_B_UV,
-              p == 0 ? nWidthE - nWidth_B : nWidthUV - nWidth_B_UV,
+              p == 0 ? nWidthE - nWidth_B : nWidthEUV - nWidth_B_UV,
               nDstPitches[p], nSrcPitches[p], nRefPitches[p], time256, cpuFlags);
           else if (pixelsize_super == 4)
             Blend<float>(pDst[p] + pixelsize_super * (p == 0 ? nWidth_B : nWidth_B_UV),   // PF 161115 nWidth_B / xRatioUV instead of 0 for UV (2.5.11.22 bug)
               pSrc[p] + pixelsize_super * (p == 0 ? nWidth_B : nWidth_B_UV),   // -"-
               pRef[p] + pixelsize_super * (p == 0 ? nWidth_B : nWidth_B_UV),   // -"-
               p == 0 ? nHeight_B : nHeight_B_UV,
-              p == 0 ? nWidthE - nWidth_B : nWidthUV - nWidth_B_UV,
+              p == 0 ? nWidthE - nWidth_B : nWidthEUV - nWidth_B_UV,
               nDstPitches[p], nSrcPitches[p], nRefPitches[p], time256, cpuFlags);
         }
       }
@@ -992,22 +994,22 @@ PVideoFrame __stdcall MVBlockFps::GetFrame(int n, IScriptEnvironment* env)
             Blend<uint8_t>(pDst[p] + nDstPitches[p] * (p == 0 ? (/*nHeightE -*/ nHeight_B) : (/*nHeightE -*/ nHeight_B) / yRatioUVs[1]),
               pSrc[p] + nSrcPitches[p] * (p == 0 ? nHeight_B : nHeight_B_UV),
               pRef[p] + nRefPitches[p] * (p == 0 ? nHeight_B : nHeight_B_UV),
-              p == 0 ? nHeightE - nHeight_B : nHeightUV - nHeight_B_UV,
-              p == 0 ? nWidthE : nWidthUV,
+              p == 0 ? nHeightE - nHeight_B : nHeightEUV - nHeight_B_UV,
+              p == 0 ? nWidthE : nWidthEUV,
               nDstPitches[p], nSrcPitches[p], nRefPitches[p], time256, cpuFlags);
           else if (pixelsize_super == 2)
             Blend<uint16_t>(pDst[p] + nDstPitches[p] * (p == 0 ? nHeight_B : nHeight_B_UV),
               pSrc[p] + nSrcPitches[p] * (p == 0 ? nHeight_B : nHeight_B_UV),
               pRef[p] + nRefPitches[p] * (p == 0 ? nHeight_B : nHeight_B_UV),
-              p == 0 ? nHeightE - nHeight_B : nHeightUV - nHeight_B_UV,
-              p == 0 ? nWidthE : nWidthUV,
+              p == 0 ? nHeightE - nHeight_B : nHeightEUV - nHeight_B_UV,
+              p == 0 ? nWidthE : nWidthEUV,
               nDstPitches[p], nSrcPitches[p], nRefPitches[p], time256, cpuFlags);
           else if (pixelsize_super == 4)
             Blend<float>(pDst[p] + nDstPitches[p] * (p == 0 ? nHeight_B : nHeight_B_UV),
               pSrc[p] + nSrcPitches[p] * (p == 0 ? nHeight_B : nHeight_B_UV),
               pRef[p] + nRefPitches[p] * (p == 0 ? nHeight_B : nHeight_B_UV),
-              p == 0 ? nHeightE - nHeight_B : nHeightUV - nHeight_B_UV,
-              p == 0 ? nWidthE : nWidthUV,
+              p == 0 ? nHeightE - nHeight_B : nHeightEUV - nHeight_B_UV,
+              p == 0 ? nWidthE : nWidthEUV,
               nDstPitches[p], nSrcPitches[p], nRefPitches[p], time256, cpuFlags);
         }
       }
