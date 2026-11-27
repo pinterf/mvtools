@@ -264,7 +264,13 @@ void MVFlowBlur::FlowBlur(BYTE * pdst8, int dst_pitch, const BYTE *pref8, int re
           vyB += vyB0;
         }
       }
-      pdst[w] = bluredsum / (mF + mB + 1);
+      // average of the centre and the mF + mB path samples; integer: rounded (+ half divisor), float: exact
+      // (16 bit sum: <= 65535 * (mF + mB + 1), the samples are limited to the frame: fits int)
+      const int nSamples = mF + mB + 1;
+      if constexpr (sizeof(pixel_t) == 4)
+        pdst[w] = bluredsum / nSamples;
+      else
+        pdst[w] = (pixel_t)((bluredsum + nSamples / 2) / nSamples);
     }
     pdst += dst_pitch;
     pref += (ref_pitch << nLOGPEL); // ref_pitch is already doubled e.g. for nLogPel=2 (nPel=2), but vertically we have to step by 2 to reach the same height

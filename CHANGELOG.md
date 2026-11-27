@@ -20,6 +20,15 @@ Change log
   - Fix: MFlowFps, MFlowInter, MBlockFps (modes 3-5), MMask (kind=2): with pel=2 or 4 the occlusion mask was made
     2 or 4 times as wide: the vectors (pel units) were moved to the intermediate time as pel=1 vectors.
     Fixed in Fizick's 2.5.11.20, the fix was missed when it was forward ported into the existing 2.6.0.5 based code (2.7.0.22).
+  - Fix: MFlowFps, MFlowInter with 10-16 bit clips: the interpolated frames were darker by the factor 255/256
+    (16 bit: about -120 LSB at mid grey, 10 bit: about -2 LSB). The 8 bit occlusion mask weights add up to 255,
+    the blends divided by 256 (exact only for 8 bit pixel values). Since 2.7.3.22 (the 16 bit flow interpolation).
+  - MFlowFps, MFlowInter, MFlowBlur, the MFlowFps/MFlowInter blend fallback: the integer blends are exact and
+    rounded, they truncated before (bias up to -0.5 LSB). Measured against the float result on a real SD video
+    (mean error of the interpolated frames, LSB of the clip): 8 bit bias -0.43 -> +0.05, mean absolute error
+    0.46 -> 0.26 (MFlowFps mask=1); 10 bit 1.87 -> 0.24; 16 bit 127 -> 0.18; MFlowBlur 8 bit 0.33 -> 0.21.
+    The gain is mainly for 10-16 bit (the 255/256 fix above); at 8 bit the output changes by at most 3 LSB (MFlowBlur: 1 LSB).
+    Speed: run time -5 .. +5 %, within the measurement noise (the unchanged baseline varied by 2 %).
 
 - 2.7.49 (20261114)
   - Fix: MScaleVect crashed (access violation) on vector clips made with divide>0 (MAnalyse, MRecalculate), modes 0 and 1.

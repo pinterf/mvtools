@@ -128,6 +128,17 @@ MV_FORCEINLINE T Median3r(T a, T b, T c)
   else return b;
 }
 
+// Integer flow blends. The occlusion masks are 8 bit (0..255) at every bit depth, so a mask weighted pair
+// a*(255-m) + b*m has the scale 255. The divisions are exact and rounded (+ half divisor); for the constant
+// divisors the compilers emit a multiply + shift. (a shift by 8 for the scale 255 would scale 10-16 bit by 255/256)
+// Bounds for 16 bit: 255-scale value <= 65535*255 = 16711425, * 256 = 4278124800 (+ 32640): fits uint32_t.
+
+// time blend of two 255-scale values, back to pixel scale: (vF*(256-t) + vB*t) / (255*256), rounded
+MV_FORCEINLINE uint32_t FlowTimeBlend255(uint32_t vF255, uint32_t vB255, int time256)
+{
+  return (vF255 * (uint32_t)(256 - time256) + vB255 * (uint32_t)time256 + 32640u) / 65280u;
+}
+
 template <typename pixel_t, int NPELL2>
 static void FlowInter_NPel(
   uint8_t * pdst8, int dst_pitch, const uint8_t *prefB8, const uint8_t *prefF8, int ref_pitch,
@@ -165,11 +176,12 @@ static void FlowInter_NPel(
           (dstB*(1.0f - MaskB_f) + MaskB_f * (dstF*(1.0f - MaskF_f) + MaskF_f * dstB0))*        time256_f;
       }
       else {
-        // avoid possible 8*16*8bit int32 overflow
-        typedef typename std::conditional < sizeof(pixel_t) == 1, int, int64_t>::type calc_t;
-
-        pdst[w] = (pixel_t)((((dstF*(255 - MaskF[w]) + (((calc_t)MaskF[w] * (dstB*(255 - MaskB[w]) + MaskB[w] * dstF0) + 255) >> 8) + 255) >> 8)*(256 - time256) +
-          ((dstB*(255 - MaskB[w]) + (((calc_t)MaskB[w] * (dstF*(255 - MaskF[w]) + MaskF[w] * dstB0) + 255) >> 8) + 255) >> 8)*     time256) >> 8);
+        // nested mask blend, scale 255*255 = 65025 (16 bit: <= 65535*65025 = 4261413375, fits uint32_t):
+        // F side: dstF*(1-mF) + mF*(dstB*(1-mB) + mB*dstF0); B side the same with F and B swapped
+        const uint32_t mF = MaskF[w], mB = MaskB[w];
+        const uint32_t vF = ((uint32_t)dstF * (255 - mF) * 255 + mF * ((uint32_t)dstB * (255 - mB) + mB * (uint32_t)dstF0) + 32512u) / 65025u;
+        const uint32_t vB = ((uint32_t)dstB * (255 - mB) * 255 + mB * ((uint32_t)dstF * (255 - mF) + mF * (uint32_t)dstB0) + 32512u) / 65025u;
+        pdst[w] = (pixel_t)((vF * (uint32_t)(256 - time256) + vB * (uint32_t)time256 + 128u) >> 8);
       }
     }
     pdst += dst_pitch;
@@ -241,10 +253,10 @@ static void FlowInterExtra_NPel(
           ;
       }
       else {
-        pdst[w] = (
-          ((Median3r(minfb, dstBB, maxfb)*MaskF[w] + dstF * (255 - MaskF[w]) + 255) >> 8)*(256 - time256) +
-          ((Median3r(minfb, dstFF, maxfb)*MaskB[w] + dstB * (255 - MaskB[w]) + 255) >> 8)*     time256
-          ) >> 8;
+        pdst[w] = (pixel_t)FlowTimeBlend255(
+          (uint32_t)Median3r(minfb, dstBB, maxfb) * MaskF[w] + (uint32_t)dstF * (255 - MaskF[w]),
+          (uint32_t)Median3r(minfb, dstFF, maxfb) * MaskB[w] + (uint32_t)dstB * (255 - MaskB[w]),
+          time256);
       }
     }
     pdst += dst_pitch;
@@ -303,15 +315,9 @@ static void FlowInterSimple_NPel(
           pdst[w] = (((dstF + dstB)) + (dstB - dstF)*(MaskF_f - MaskB_f)) * 0.5f;
         }
         else {
-          pdst[w] = (((dstF + dstB) << 8) + (dstB - dstF)*(MaskF[w] - MaskB[w])) >> 9;
-          /*
-          256*F + 256*B + B*MF - F*MF - B*MB + F*MB
-          // Inaccurate when mask 0..255 is used. 0..256 would be correct.
-          256*F + 256*B + B*256 - F*256 - B*0 + F*0 =     B*(256+256) // MF=256 MB=0
-          256*F + 256*B + B*255 - F*255 - B*0 + F*0 = F + B*(255+256) // MF=255 MB=0
-          256*F + 256*B + B*256 - F*256 - B*256 + F*256 = 2*256*B = B*256 + F*256 = 256*(B+F) // MF=256 MB=256
-          256*F + 256*B + B*256 - F*256 - B*256 + F*256 = 2*256*B = B*256 + F*256 = 256*(B+F) // MF=256 MB=256
-          */
+          // (F*(255-mF) + B*mF + B*(255-mB) + F*mB) / 510 = ((F+B)*255 + (B-F)*(mF-mB)) / 510, rounded;
+          // the sum is >= 0 (each side is a weighted pair of non-negative pixels)
+          pdst[w] = (pixel_t)(((uint32_t)(((int)dstF + dstB) * 255 + ((int)dstB - dstF) * ((int)MaskF[w] - MaskB[w])) + 255u) / 510u);
         }
       }
       pdst += dst_pitch;
@@ -352,18 +358,10 @@ static void FlowInterSimple_NPel(
             (dstB*(1.0f - MaskB_f) + dstF * MaskB_f)*        time256_f;
         }
         else {
-          pdst[w] =
-            (
-            ((dstF*(255 - MaskF[w]) + dstB * MaskF[w] + 255) >> 8)*(256 - time256) +
-              ((dstB*(255 - MaskB[w]) + dstF * MaskB[w] + 255) >> 8)*     time256
-              ) >> 8;
-          /*
-          Reason for +255: keep B or F as 255 when masks are extreme 0 and 255
-          test for time256 = 0
-          Inaccurate when mask 0..255 is used. 0..256 would be correct.
-          F(255-MF) + B*MF + 255 = 255*F -F*255 + B*255 + 255 = B*255 + 255 = (B+1)*255 // MF=255 MB=0 : incorrect
-          F(256-MF) + B*MF       = 256*F -F*256 + B*256                     =   B  *256 // MF=256 MB=0 (no +255 addition) : correct
-          */
+          pdst[w] = (pixel_t)FlowTimeBlend255(
+            (uint32_t)dstF * (255 - MaskF[w]) + (uint32_t)dstB * MaskF[w],
+            (uint32_t)dstB * (255 - MaskB[w]) + (uint32_t)dstF * MaskB[w],
+            time256);
         }
       }
       pdst += dst_pitch;
@@ -420,8 +418,9 @@ static void FlowInterSimple_Pel1(
           pdst[w + 1] = ((dstF1 + dstB1) + (dstB1 - dstF1)*(MaskF1_f - MaskB1_f)) * 0.5f;
         }
         else {
-          pdst[w] = (((dstF + dstB) << 8) + (dstB - dstF)*(MaskF[w] - MaskB[w])) >> 9; // /2 >>8
-          pdst[w + 1] = (((dstF1 + dstB1) << 8) + (dstB1 - dstF1)*(MaskF[w + 1] - MaskB[w + 1])) >> 9;
+          // ((F+B)*255 + (B-F)*(mF-mB)) / 510, rounded (as in FlowInterSimple_NPel)
+          pdst[w] = (pixel_t)(((uint32_t)(((int)dstF + dstB) * 255 + ((int)dstB - dstF) * ((int)MaskF[w] - MaskB[w])) + 255u) / 510u);
+          pdst[w + 1] = (pixel_t)(((uint32_t)(((int)dstF1 + dstB1) * 255 + ((int)dstB1 - dstF1) * ((int)MaskF[w + 1] - MaskB[w + 1])) + 255u) / 510u);
         }
       }
       pdst += dst_pitch;
@@ -438,8 +437,6 @@ static void FlowInterSimple_Pel1(
 
   else // general case
   {
-    // avoid "uint16*uint16 can't get into int32" overflows
-    typedef typename std::conditional < sizeof(pixel_t) == 1, int, typename std::conditional < sizeof(pixel_t) == 2, int64_t, float>::type >::type result_t;
 
     for (int h = 0; h < height; h++)
     {
@@ -471,15 +468,15 @@ static void FlowInterSimple_Pel1(
             (dstB1 * 1.0f - (dstB1 - dstF1)*MaskB1_f)*        time256_f;
         }
         else {
-          // possible overflow for 16 bit
-          pdst[w] = (
-            ((result_t)(dstF * 255 + (dstB - dstF)*MaskF[w] + 255))*(256 - time256) +
-            ((result_t)(dstB * 255 - (dstB - dstF)*MaskB[w] + 255))*       time256
-            ) >> 16;
-          pdst[w + 1] = (
-            ((result_t)(dstF1 * 255 + (dstB1 - dstF1)*MaskF[w + 1] + 255))*(256 - time256) +
-            ((result_t)(dstB1 * 255 - (dstB1 - dstF1)*MaskB[w + 1] + 255))*       time256
-            ) >> 16;
+          // F*255 + (B-F)*mF = F*(255-mF) + B*mF (>= 0, scale 255), as in FlowInterSimple_NPel
+          pdst[w] = (pixel_t)FlowTimeBlend255(
+            (uint32_t)((int)dstF * 255 + ((int)dstB - dstF) * MaskF[w]),
+            (uint32_t)((int)dstB * 255 - ((int)dstB - dstF) * MaskB[w]),
+            time256);
+          pdst[w + 1] = (pixel_t)FlowTimeBlend255(
+            (uint32_t)((int)dstF1 * 255 + ((int)dstB1 - dstF1) * MaskF[w + 1]),
+            (uint32_t)((int)dstB1 * 255 - ((int)dstB1 - dstF1) * MaskB[w + 1]),
+            time256);
         }
       }
       pdst += dst_pitch;

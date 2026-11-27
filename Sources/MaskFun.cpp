@@ -759,7 +759,7 @@ void Blend(uint8_t * pdst8, const uint8_t * psrc8, const uint8_t * pref8, int he
     for (int w = 0; w<width; w++)
     {
       if constexpr(sizeof(pixel_t) < 4)
-        pdst[w] =(pixel_t)( (psrc[w] * (256 - time256) + pref[w] * time256) >> 8);
+        pdst[w] = (pixel_t)((psrc[w] * (256 - time256) + pref[w] * time256 + 128) >> 8); // rounded (16 bit: <= 65535*256, fits int)
       else // pixel_t is float
         pdst[w] = (pixel_t)((psrc[w] * (1.0f - time_f) + pref[w] * time_f));
     }
