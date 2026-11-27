@@ -32,6 +32,8 @@
 // Rounding: the masks (>= 0) half up; the vectors (signed) half away from zero, symmetric: a negated vector field
 // is upsized to the negated result (as the chroma vectors, mv_to_chroma).
 // C, SSE2 and AVX2 give the same results: the same float operations in the same order (no fused multiply-add).
+// aarch64: GCC contracts the C a + (b - a) * w into a fused multiply-add (Clang with -ffp-contract=fast too),
+// the NEON code fuses the same way (vfmaq), so NEON == C there as well.
 //
 // Up to 2.7.49 integer, 8 bit weights (w = 0..256), vertical pass first (on the grid width), then horizontal
 // per output pixel, each rounded:
@@ -63,6 +65,7 @@ SimpleResize::SimpleResize(int _newwidth, int _newheight, int _oldwidth, int _ol
   newheight = _newheight;
   SSE2enabled = (CPUFlags & CPUF_SSE2) != 0;
   AVX2enabled = (CPUFlags & CPUF_AVX2) != 0;
+  NEONenabled = (CPUFlags & CPUF_ARM_NEON) != 0;
 
   hOffset = (int*)_aligned_malloc(sizeof(int) * newwidth, 64);
   hOffset1 = (int*)_aligned_malloc(sizeof(int) * newwidth, 64);
@@ -78,6 +81,9 @@ SimpleResize::SimpleResize(int _newwidth, int _newheight, int _oldwidth, int _ol
   hBase = (int*)_aligned_malloc(sizeof(int) * (newwidth / 8 + 1), 64);
   hRel = (int*)_aligned_malloc(sizeof(int) * newwidth, 64);
   hRel1 = (int*)_aligned_malloc(sizeof(int) * newwidth, 64);
+#ifdef NEON_INTRINSICS
+  hIdx = (uint8_t*)_aligned_malloc(8 * newwidth + 64, 64);
+#endif
 
   InitTables();
 }
@@ -95,6 +101,9 @@ SimpleResize::~SimpleResize()
   _aligned_free(hBase);
   _aligned_free(hRel);
   _aligned_free(hRel1);
+#ifdef NEON_INTRINSICS
+  _aligned_free(hIdx);
+#endif
 }
 
 // Source position of the output sample i, block centre aligned: (i + 0.5) * oldsize / newsize - 0.5.
@@ -132,6 +141,18 @@ void SimpleResize::InitTables()
       if (hRel1[x] > 7) hWindowOK = false;
     }
   }
+#ifdef NEON_INTRINSICS
+  // NEON: the window is 32 bytes (two q registers), a table lookup picks the 4 bytes of a float:
+  // per 4 outputs 16 index bytes for a, then 16 for b
+  for (int x0 = 0; x0 + 8 <= newwidth; x0 += 8)
+    for (int x = x0; x < x0 + 8; x++) {
+      uint8_t *q = hIdx + (x / 4) * 32 + (x % 4) * 4;
+      for (int k = 0; k < 4; k++) {
+        q[k] = (uint8_t)(std::min(hRel[x], 7) * 4 + k);
+        q[16 + k] = (uint8_t)(std::min(hRel1[x], 7) * 4 + k);
+      }
+    }
+#endif
 }
 
 // pass 1: the oldheight source rows to newwidth unrounded values: a + (b - a) * w
@@ -150,6 +171,15 @@ void SimpleResize::ResizeH(const src_t *srcp, int src_pitch)
       for (int i = oldwidth; i < oldwidth + 8; i++)
         srcRow[i] = 0; // read by the window load, not selected
       x = SimpleResize_HRow_avx2(h, srcRow, hBase, hRel, hRel1, hWeight, newwidth);
+    }
+#endif
+#ifdef NEON_INTRINSICS
+    if (NEONenabled && hWindowOK) {
+      for (int i = 0; i < oldwidth; i++)
+        srcRow[i] = (float)srcp[i];
+      for (int i = oldwidth; i < oldwidth + 8; i++)
+        srcRow[i] = 0; // read by the window load, not selected
+      x = SimpleResize_HRow_neon(h, srcRow, hBase, hIdx, hWeight, newwidth);
     }
 #endif
     for (; x < newwidth; x++) {
@@ -211,6 +241,10 @@ void SimpleResize::ResizeV(dst_t *dstp, int dst_pitch, int row_size, int height,
     const int minY = -(y << p.nPelLog2);
     const int maxY = ((p.real_height - y) << p.nPelLog2) - 1;
     int x = 0;
+#ifdef NEON_INTRINSICS
+    if (NEONenabled)
+      x = SimpleResize_VRow_neon<OUTK, dst_t>(dstp, r1, r2, w, row_size, y, p);
+#endif
 #ifdef INTEL_INTRINSICS
     if (AVX2enabled)
       x = SimpleResize_VRow_avx2<OUTK, dst_t>(dstp, r1, r2, w, row_size, y, p);

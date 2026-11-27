@@ -69,9 +69,14 @@ private:
   int *hRel;      // hOffset - hBase of the chunk (0..7)
   int *hRel1;     // hOffset1 - hBase of the chunk (0..7)
   bool hWindowOK; // every chunk reads within 8 source samples (upsizing)
+#ifdef NEON_INTRINSICS
+  uint8_t *hIdx;  // NEON horizontal pass: byte indexes into the 32 byte window, 4 per output;
+                  // per 4 outputs: 16 bytes for a (hRel), then 16 bytes for b (hRel1)
+#endif
 
   bool SSE2enabled;
   bool AVX2enabled;
+  bool NEONenabled;
 
   void InitTables();
 
@@ -108,5 +113,13 @@ int SimpleResize_VRow_avx2(dst_t *dstp, const float *r1, const float *r2, float 
 // horizontal pass of one grid row: h[x] = a + (b - a) * weight[x], a = src[base[x / 8] + rel[x]],
 // b = src[base[x / 8] + rel1[x]]; returns the number of outputs done (a multiple of 8)
 int SimpleResize_HRow_avx2(float *h, const float *src, const int *base, const int *rel, const int *rel1, const float *weight, int width);
+
+// SimpleResize_neon.cpp (aarch64): the same as the AVX2 functions, 8 outputs per step in the vertical pass;
+// HRow: idx = hIdx (32 bytes per 4 outputs)
+template<SimpleResize::OutKind OUTK, typename dst_t>
+int SimpleResize_VRow_neon(dst_t *dstp, const float *r1, const float *r2, float w, int row_size, int y,
+  const SimpleResize::OutParams &p);
+
+int SimpleResize_HRow_neon(float *h, const float *src, const int *base, const uint8_t *idx, const float *weight, int width);
 
 #endif	// __SIMPLERESIZE__

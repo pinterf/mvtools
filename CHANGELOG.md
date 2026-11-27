@@ -36,7 +36,7 @@ Change log
     the frame size): exact positions and weights (float), one rounding (it rounded twice with 8 bit weights; even on
     smooth fields 12-16 % of the values were 1 off), vectors rounded symmetrically (half away from zero).
     Against an exact bilinear reference: always the correctly rounded value (max error 0.5).
-    Horizontal pass on the block grid rows only, then a streaming vertical pass; SSE2 and new AVX2 code
+    Horizontal pass on the block grid rows only, then a streaming vertical pass; SSE2, new AVX2 and NEON code
     (same results as C). Upsizer 3-4x faster; MFlowFps 25->60 on SD: total run time -8 .. -15 %.
 
 - 2.7.49 (20261114)
