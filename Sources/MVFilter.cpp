@@ -102,3 +102,14 @@ void MVFilter::CheckSimilarity(const MVClip &vector, const char *vectorName, ISc
      env->ThrowError("Error in %s : %s's bit depth is incorrect", name, vectorName);
 
 }
+
+void MVFilter::CheckDeltaPair(const MVClip &mvbw, const MVClip &mvfw, IScriptEnvironment *env)
+{
+  if (mvbw.GetDeltaFrame() <= 0 || mvfw.GetDeltaFrame() <= 0)
+    env->ThrowError("%s: cannot use motion vectors with absolute frame references.", name);
+  // The reference frame is taken from the mvbw delta (n + delta); the forward vectors are read at that frame
+  // and must point back to n. With different deltas they would point to another frame: wrong output, no error.
+  if (mvbw.GetDeltaFrame() != mvfw.GetDeltaFrame())
+    env->ThrowError("%s: mvbw and mvfw must have the same delta (mvbw: %d, mvfw: %d)", name,
+      mvbw.GetDeltaFrame(), mvfw.GetDeltaFrame());
+}

@@ -86,6 +86,10 @@ protected:
     bool edge_blocks_supported = false);
 
   void CheckSimilarity(const MVClip &vector, const char *vectorName, ::IScriptEnvironment *env);
+
+  // For the filters that interpolate between two frames with a backward and a forward vector clip (MBlockFps,
+  // MFlowInter, MFlowFps, MFlowBlur): no absolute frame reference, and the same delta in both clips.
+  void CheckDeltaPair(const MVClip &mvbw, const MVClip &mvfw, ::IScriptEnvironment *env);
 };
 
 

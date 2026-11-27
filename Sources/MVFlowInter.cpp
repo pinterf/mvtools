@@ -46,8 +46,7 @@ MVFlowInter::MVFlowInter(PClip _child, PClip super, PClip _mvbw, PClip _mvfw, in
   CheckSimilarity(mvClipB, "mvbw", env);
   CheckSimilarity(mvClipF, "mvfw", env);
 
-  if (mvClipB.GetDeltaFrame() <= 0 || mvClipF.GetDeltaFrame() <= 0)
-    env->ThrowError("MFlowInter: cannot use motion vectors with absolute frame references.");
+  CheckDeltaPair(mvClipB, mvClipF, env);
 
   const SuperParams params = GetSuperParams(super->GetVideoInfo());
   int nHeightS = params.nHeight;

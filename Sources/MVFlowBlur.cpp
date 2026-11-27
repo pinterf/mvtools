@@ -44,8 +44,7 @@ MVFlowBlur::MVFlowBlur(PClip _child, PClip super, PClip _mvbw, PClip _mvfw, int 
   CheckSimilarity(mvClipB, "mvbw", env);
   CheckSimilarity(mvClipF, "mvfw", env);
 
-  if (mvClipB.GetDeltaFrame() <= 0 || mvClipF.GetDeltaFrame() <= 0)
-    env->ThrowError("MFlowBlur: cannot use motion vectors with absolute frame references.");
+  CheckDeltaPair(mvClipB, mvClipF, env);
 
   const SuperParams params = GetSuperParams(super->GetVideoInfo());
   int nHeightS = params.nHeight;

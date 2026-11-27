@@ -91,8 +91,10 @@ MVBlockFps::MVBlockFps(
   ml = _ml;
   blend = _blend;
 
-  if (mvClipB.GetDeltaFrame() <= 0 || mvClipF.GetDeltaFrame() <= 0)
-    env->ThrowError("MBlockFPS: cannot use motion vectors with absolute frame references.");
+  // the forward vectors are read by the block index of the backward grid: same block layout needed
+  CheckSimilarity(mvClipB, "mvbw", env);
+  CheckSimilarity(mvClipF, "mvfw", env);
+  CheckDeltaPair(mvClipB, mvClipF, env);
 
   // get parameters of prepared super clip - v2.0
   const SuperParams params = GetSuperParams(super->GetVideoInfo());

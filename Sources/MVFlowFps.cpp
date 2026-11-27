@@ -86,6 +86,7 @@ MVFlowFps::MVFlowFps(PClip _child, PClip super, PClip _mvbw, PClip _mvfw, unsign
 
   CheckSimilarity(mvClipB, "mvbw", env);
   CheckSimilarity(mvClipF, "mvfw", env);
+  CheckDeltaPair(mvClipB, mvClipF, env);
 
   if (nWidth != vi.width || nHeight != vi.height)
     env->ThrowError("MFlowFps: inconsistent source and vector frame size");
