@@ -442,8 +442,9 @@ static void FlowInterSimple_Pel1(
     {
       for (int w = 0; w < width; w += 2) // paired for speed
       {
-        int vxF = (VXFullF[w]) >> 1; // 2.5.11.22
-        int vyF = (VYFullF[w]) >> 1; // 2.5.11.22
+        // forward vector scaled to the intermediate time, as in 2.5.11.22 (>> 1 is only the time256 == 128 case)
+        int vxF = (VXFullF[w] * time256) >> 8;
+        int vyF = (VYFullF[w] * time256) >> 8;
         int addrF = vyF * ref_pitch + vxF + w;
         pixel_t dstF = prefF[addrF];
         pixel_t dstF1 = prefF[addrF + 1]; // approximation for speed

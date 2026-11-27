@@ -2421,6 +2421,11 @@ Planar2Interleaved() # convert back to normal interleave YUY2
             The gain is mainly for 10-16 bit (the 255/256 fix above); at 8 bit the output changes by at most 3 LSB (MFlowBlur: 1 LSB).
             Speed: run time -5 .. +5 %, within the measurement noise (the unchanged baseline varied by 2 %).
         </li>
+        <li>
+            Fix: MFlowFps mask=0 (and mask=2 when the extra vector frames are not usable) with pel=1: the forward vector was
+            halved instead of scaled to the intermediate time, so frame rate ratios other than 2x (e.g. 25 -&gt; 60) fetched
+            the forward side from a wrong position (8 px motion at t=1/3: off by about 1.3 px). Since 2.7.0.22 (2.5.11.22 merge; 2.7.0.1 was correct).
+        </li>
     </ul>
 
     <p>2.7.49 (20261114)</p>

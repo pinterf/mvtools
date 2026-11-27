@@ -29,6 +29,9 @@ Change log
     0.46 -> 0.26 (MFlowFps mask=1); 10 bit 1.87 -> 0.24; 16 bit 127 -> 0.18; MFlowBlur 8 bit 0.33 -> 0.21.
     The gain is mainly for 10-16 bit (the 255/256 fix above); at 8 bit the output changes by at most 3 LSB (MFlowBlur: 1 LSB).
     Speed: run time -5 .. +5 %, within the measurement noise (the unchanged baseline varied by 2 %).
+  - Fix: MFlowFps mask=0 (and mask=2 when the extra vector frames are not usable) with pel=1: the forward vector was
+    halved instead of scaled to the intermediate time, so frame rate ratios other than 2x (e.g. 25 -> 60) fetched
+    the forward side from a wrong position (8 px motion at t=1/3: off by about 1.3 px). Since 2.7.0.22 (2.5.11.22 merge; 2.7.0.1 was correct).
 
 - 2.7.49 (20261114)
   - Fix: MScaleVect crashed (access violation) on vector clips made with divide>0 (MAnalyse, MRecalculate), modes 0 and 1.
