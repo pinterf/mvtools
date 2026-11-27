@@ -371,7 +371,8 @@ void MakeSADMaskTime(MVClip &mvClip, int nBlkX, int nBlkY, double dSADNormFactor
       }
       int i1 = bxi + byi*nBlkX;
       sad_t sad = mvClip.GetBlock(0, i1).GetSAD();
-      Mask[bx + by*nBlkX] = ByteNorm(sad, dSADNormFactor, fGamma); // bits_per_pixel scale through dSADNormFactor
+      // row stride MaskPitch: MBlockFps passes the padded block count nBlkXP (> nBlkX when the frame is not covered by whole blocks)
+      Mask[bx + by*MaskPitch] = ByteNorm(sad, dSADNormFactor, fGamma); // bits_per_pixel scale through dSADNormFactor
     }
   }
 }

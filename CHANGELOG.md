@@ -2,6 +2,9 @@ Change log
 - 2.7.50 (20261126)
   - Fix (#71): MBlockFps wrote past the chroma planes (crash, heap corruption) on bad vectors (scene change) with
     blend=true when the super clip had edgepad and the frame was not covered by whole blocks.
+  - Fix: MBlockFps modes 6-8: the SAD occlusion mask was skewed (rows shifted by one block per row) when the frame
+    was not covered by whole blocks (no edge blocks), the mask was written with the wrong row length.
+    Since 2.5.11.20, when modes 6-8 were added.
 
 - 2.7.49 (20261114)
   - Fix: MScaleVect crashed (access violation) on vector clips made with divide>0 (MAnalyse, MRecalculate), modes 0 and 1.

@@ -2378,6 +2378,11 @@ Planar2Interleaved() # convert back to normal interleave YUY2
             Fix (#71): MBlockFps wrote past the chroma planes (crash, heap corruption) on bad vectors (scene change) with
             blend=true when the super clip had edgepad and the frame was not covered by whole blocks.
         </li>
+        <li>
+            Fix: MBlockFps modes 6-8: the SAD occlusion mask was skewed (rows shifted by one block per row) when the frame
+            was not covered by whole blocks (no edge blocks), the mask was written with the wrong row length.
+            Since 2.5.11.20, when modes 6-8 were added.
+        </li>
     </ul>
 
     <p>2.7.49 (20261114)</p>
