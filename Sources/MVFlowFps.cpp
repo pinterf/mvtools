@@ -361,11 +361,7 @@ PVideoFrame __stdcall MVFlowFps::GetFrame(int n, IScriptEnvironment* env)
   int nDstPitches[3], nRefPitches[3], nSrcPitches[3];
 
 
-  int off = mvClipB.GetDeltaFrame(); // integer offset of reference frame
-  if (off <= 0)
-  {
-    env->ThrowError("MFlowFps: cannot use motion vectors with absolute frame references.");
-  }
+  int off = mvClipB.GetDeltaFrame(); // integer offset of reference frame, > 0 (CheckDeltaPair in the constructor)
   // usually off must be = 1
   if (off > 1)
     time256 = time256 / off;
@@ -534,20 +530,24 @@ PVideoFrame __stdcall MVFlowFps::GetFrame(int n, IScriptEnvironment* env)
 
     // Backward and forward is ready
 
-  // Get motion info from more frames for occlusion areas
-    PVideoFrame mvFF = mvClipF.GetFrame(nleft, env);
-    mvClipF.Update(mvFF, env);// forward from prev to cur
-    mvFF = 0;
+  // Get motion info from more frames for occlusion areas: only maskmode=2 uses them
+    bool isUsableBB = false;
+    bool isUsableFF = false;
+    if (maskmode == 2) {
+      PVideoFrame mvFF = mvClipF.GetFrame(nleft, env);
+      mvClipF.Update(mvFF, env);// forward from prev to cur
+      mvFF = 0;
 
-    PVideoFrame mvBB = mvClipB.GetFrame(nright, env);
-    mvClipB.Update(mvBB, env);// backward from next next to next
-    mvBB = 0;
+      PVideoFrame mvBB = mvClipB.GetFrame(nright, env);
+      mvClipB.Update(mvBB, env);// backward from next next to next
+      mvBB = 0;
 
-    bool isUsableB = mvClipB.IsUsable();
-    bool isUsableF = mvClipF.IsUsable();
-    _RPT5(0, "part#2 IsUsableB=%d IsUsableF=%d frame=%d,nleft=%d,nright=%d\n", isUsableB ? 1 : 0, isUsableF ? 1 : 0, n, nleft, nright);
+      isUsableBB = mvClipB.IsUsable();
+      isUsableFF = mvClipF.IsUsable();
+      _RPT5(0, "part#2 IsUsableBB=%d IsUsableFF=%d frame=%d,nleft=%d,nright=%d\n", isUsableBB ? 1 : 0, isUsableFF ? 1 : 0, n, nleft, nright);
+    }
 
-    if (maskmode == 2 && isUsableB && isUsableF) // slow method with extra frames
+    if (maskmode == 2 && isUsableBB && isUsableFF) // slow method with extra frames
     {
      // get vector mask from extra frames
       PROFILE_START(MOTION_PROFILE_MASK);
@@ -845,7 +845,7 @@ PVideoFrame __stdcall MVFlowFps::GetFrame(int n, IScriptEnvironment* env)
           for (int y = 0; y < nBlkYP; y++)
             for (int x = 0; x < nBlkXP; x++) {
               sum_MaskSmallBP += MaskSmallB[nBlkXP*y + x];
-              sum_MaskSmallFP += MaskSmallB[nBlkXP*y + x];
+              sum_MaskSmallFP += MaskSmallF[nBlkXP*y + x];
             }
           char buf[2048];
           snprintf(buf, sizeof(buf), "FlowInterSimple mode=0 or mode=2 not usable");

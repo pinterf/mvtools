@@ -282,11 +282,8 @@ PVideoFrame __stdcall MVFlowBlur::GetFrame(int n, IScriptEnvironment* env)
   const BYTE *pRef[3];
   int nDstPitches[3], nRefPitches[3];
 
-  int off = mvClipB.GetDeltaFrame(); // integer offset of reference frame
-  if (off <= 0)
-  {
-    env->ThrowError("MFlowBlur: cannot use motion vectors with absolute frame references.");
-  }
+  int off = mvClipB.GetDeltaFrame(); // integer offset of reference frame, > 0 (CheckDeltaPair in the constructor)
+  // swapped mvbw / mvfw: the frames are swapped as well, the two blur halves are symmetric (same output)
   if (!mvClipB.IsBackward())
     off = -off;
 
