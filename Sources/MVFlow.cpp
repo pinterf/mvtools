@@ -211,6 +211,20 @@ void MVFlow::Shift_NPel(BYTE * pdst8, int dst_pitch, const BYTE *pref8, int ref_
 template<typename pixel_t>
 void MVFlow::Fetch(BYTE * pdst, int dst_pitch, const BYTE *pref, int ref_pitch, short *VXFull, int VXPitch, short *VYFull, int VYPitch, int width, int height, int time256)
 {
+#ifdef INTEL_INTRINSICS
+  if constexpr (sizeof(pixel_t) <= 2) {
+    // the same results as the C (MaskFun_avx2.cpp, MaskFun_avx512b.cpp)
+    const bool avx512 = (cpuFlags & CPUF_AVX512_BASE) == CPUF_AVX512_BASE;
+    if (avx512 || (cpuFlags & CPUF_AVX2)) {
+      auto k0 = avx512 ? FlowFetch_avx512b<pixel_t, 0> : FlowFetch_avx2<pixel_t, 0>;
+      auto k1 = avx512 ? FlowFetch_avx512b<pixel_t, 1> : FlowFetch_avx2<pixel_t, 1>;
+      auto k2 = avx512 ? FlowFetch_avx512b<pixel_t, 2> : FlowFetch_avx2<pixel_t, 2>;
+      auto k = nPel == 1 ? k0 : nPel == 2 ? k1 : k2;
+      k(pdst, dst_pitch, pref, ref_pitch, VXFull, VXPitch, VYFull, VYPitch, width, height, time256);
+      return;
+    }
+  }
+#endif
   if (nPel == 1)
   {
     Fetch_NPel <pixel_t,/*T256P,*/ 0>(pdst, dst_pitch, pref, ref_pitch, VXFull, VXPitch, VYFull, VYPitch, width, height, time256);

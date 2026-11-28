@@ -242,3 +242,47 @@ FLOW_AVX512_INSTANTIATE(uint8_t, 2)
 FLOW_AVX512_INSTANTIATE(uint16_t, 0)
 FLOW_AVX512_INSTANTIATE(uint16_t, 1)
 FLOW_AVX512_INSTANTIATE(uint16_t, 2)
+
+static MV_FORCEINLINE __m256i LoadV16(const short *v) { return _mm256_loadu_si256(reinterpret_cast<const __m256i *>(v)); }
+
+// MFlow fetch mode (see MVFlow::Fetch_NPel): pdst[x] = pref[vy * pitch + vx + (x << pel)],
+// vx = (VX * t + 128) >> 8 (arithmetic shift, as the C). The row tail (width % 16) in C.
+template<typename pixel_t, int NPELL2>
+void FlowFetch_avx512b(uint8_t *pdst8, int dst_pitch, const uint8_t *pref8, int ref_pitch,
+  const short *VXFull, int VXPitch, const short *VYFull, int VYPitch, int width, int height, int time256)
+{
+  const int dpitch = dst_pitch / (int)sizeof(pixel_t);
+  const int rpitch = ref_pitch / (int)sizeof(pixel_t);
+  pixel_t *pdst = reinterpret_cast<pixel_t *>(pdst8);
+  const pixel_t *pref = reinterpret_cast<const pixel_t *>(pref8);
+  const __m512i laneStep = _mm512_slli_epi32(_mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), NPELL2);
+  const __m512i pitchv = _mm512_set1_epi32(rpitch);
+  const __m512i tv = _mm512_set1_epi32(time256);
+  const __m512i rnd = _mm512_set1_epi32(128);
+  const int widthN = width & ~15;
+  for (int h = 0; h < height; h++) {
+    for (int w = 0; w < widthN; w += 16) {
+      const __m512i vx = _mm512_srai_epi32(_mm512_add_epi32(_mm512_mullo_epi32(_mm512_cvtepi16_epi32(LoadV16(VXFull + w)), tv), rnd), 8);
+      const __m512i vy = _mm512_srai_epi32(_mm512_add_epi32(_mm512_mullo_epi32(_mm512_cvtepi16_epi32(LoadV16(VYFull + w)), tv), rnd), 8);
+      const __m512i adr = _mm512_add_epi32(_mm512_add_epi32(_mm512_mullo_epi32(vy, pitchv), vx), _mm512_add_epi32(_mm512_set1_epi32(w << NPELL2), laneStep));
+      Store16(pdst + w, Fetch<pixel_t, NPELL2>(pref, adr, laneStep));
+    }
+    for (int w = widthN; w < width; w++) {
+      const int vx = (VXFull[w] * time256 + 128) >> 8;
+      const int vy = (VYFull[w] * time256 + 128) >> 8;
+      pdst[w] = pref[vy * rpitch + vx + (w << NPELL2)];
+    }
+    pref += rpitch << NPELL2;
+    pdst += dpitch;
+    VXFull += VXPitch;
+    VYFull += VYPitch;
+  }
+}
+
+#define FLOW_FETCH_INSTANTIATE(pixel_t, NPELL2) template void FlowFetch_avx512b<pixel_t, NPELL2>(uint8_t *, int, const uint8_t *, int,   const short *, int, const short *, int, int, int, int);
+FLOW_FETCH_INSTANTIATE(uint8_t, 0)
+FLOW_FETCH_INSTANTIATE(uint8_t, 1)
+FLOW_FETCH_INSTANTIATE(uint8_t, 2)
+FLOW_FETCH_INSTANTIATE(uint16_t, 0)
+FLOW_FETCH_INSTANTIATE(uint16_t, 1)
+FLOW_FETCH_INSTANTIATE(uint16_t, 2)
