@@ -70,9 +70,12 @@ if (MSVC_IDE)
       file(GLOB_RECURSE SRCS_AVX2 "*_avx2.cpp")
       set_source_files_properties(${SRCS_AVX2} PROPERTIES COMPILE_FLAGS " -mavx2 -mfma ")
 
-      # special AVX512 option for source files with *_avx512.cpp pattern
+      # AVX-512 as in AviSynth+: *_avx512.cpp = "FAST" (dispatched on CPUF_AVX512_FAST), *_avx512b.cpp = "BASE"
+      # (F, CD, BW, DQ, VL; dispatched on CPUF_AVX512_BASE)
       file(GLOB_RECURSE SRCS_AVX512 "*_avx512.cpp")
-      set_source_files_properties(${SRCS_AVX512} PROPERTIES COMPILE_FLAGS " -mavx512f -mavx512bw ")
+      set_source_files_properties(${SRCS_AVX512} PROPERTIES COMPILE_FLAGS " -mfma -mbmi2 -mavx512f -mavx512cd -mavx512bw -mavx512dq -mavx512vl -mavx512vnni -mavx512vbmi -mavx512vbmi2 -mavx512bitalg -mavx512vpopcntdq ")
+      file(GLOB_RECURSE SRCS_AVX512B "*_avx512b.cpp")
+      set_source_files_properties(${SRCS_AVX512B} PROPERTIES COMPILE_FLAGS " -mfma -mbmi2 -mavx512f -mavx512cd -mavx512bw -mavx512dq -mavx512vl ")
   ELSE()
       # special AVX option for source files with *_avx.cpp pattern
       file(GLOB_RECURSE SRCS_AVX "*_avx.cpp")
@@ -82,8 +85,8 @@ if (MSVC_IDE)
       file(GLOB_RECURSE SRCS_AVX2 "*_avx2.cpp")
       set_source_files_properties(${SRCS_AVX2} PROPERTIES COMPILE_FLAGS " /arch:AVX2 ")
 
-      # special AVX512 option for source files with *_avx512.cpp pattern
-      file(GLOB_RECURSE SRCS_AVX512 "*_avx512.cpp")
+      # AVX-512 FAST (*_avx512.cpp) and BASE (*_avx512b.cpp): MSVC has one option for both
+      file(GLOB_RECURSE SRCS_AVX512 "*_avx512.cpp" "*_avx512b.cpp")
       set_source_files_properties(${SRCS_AVX512} PROPERTIES COMPILE_FLAGS " /arch:AVX512 ")
   ENDIF()
 elseif(ENABLE_NEON_SIMD)
@@ -107,9 +110,12 @@ elseif(ENABLE_INTEL_SIMD)
   file(GLOB_RECURSE SRCS_AVX2 "*_avx2.cpp")
   set_source_files_properties(${SRCS_AVX2} PROPERTIES COMPILE_FLAGS " -mavx2 -mfma ")
 
-  # special AVX512 option for source files with *_avx512.cpp pattern
+  # AVX-512 as in AviSynth+: *_avx512.cpp = "FAST" (dispatched on CPUF_AVX512_FAST), *_avx512b.cpp = "BASE"
+  # (F, CD, BW, DQ, VL; dispatched on CPUF_AVX512_BASE)
   file(GLOB_RECURSE SRCS_AVX512 "*_avx512.cpp")
-  set_source_files_properties(${SRCS_AVX512} PROPERTIES COMPILE_FLAGS " -mavx512f -mavx512bw ")
+  set_source_files_properties(${SRCS_AVX512} PROPERTIES COMPILE_FLAGS " -mfma -mbmi2 -mavx512f -mavx512cd -mavx512bw -mavx512dq -mavx512vl -mavx512vnni -mavx512vbmi -mavx512vbmi2 -mavx512bitalg -mavx512vpopcntdq ")
+  file(GLOB_RECURSE SRCS_AVX512B "*_avx512b.cpp")
+  set_source_files_properties(${SRCS_AVX512B} PROPERTIES COMPILE_FLAGS " -mfma -mbmi2 -mavx512f -mavx512cd -mavx512bw -mavx512dq -mavx512vl ")
 endif()
 
 

@@ -23,12 +23,18 @@ Change log
   - Fix: MFlowFps, MFlowInter with 10-16 bit clips: the interpolated frames were darker by the factor 255/256
     (16 bit: about -120 LSB at mid grey, 10 bit: about -2 LSB). The 8 bit occlusion mask weights add up to 255,
     the blends divided by 256 (exact only for 8 bit pixel values). Since 2.7.3.22 (the 16 bit flow interpolation).
-  - MFlowFps, MFlowInter, MFlowBlur, the MFlowFps/MFlowInter blend fallback: the integer blends are exact and
-    rounded, they truncated before (bias up to -0.5 LSB). Measured against the float result on a real SD video
-    (mean error of the interpolated frames, LSB of the clip): 8 bit bias -0.43 -> +0.05, mean absolute error
-    0.46 -> 0.26 (MFlowFps mask=1); 10 bit 1.87 -> 0.24; 16 bit 127 -> 0.18; MFlowBlur 8 bit 0.33 -> 0.21.
-    The gain is mainly for 10-16 bit (the 255/256 fix above); at 8 bit the output changes by at most 3 LSB (MFlowBlur: 1 LSB).
-    Speed: run time -5 .. +5 %, within the measurement noise (the unchanged baseline varied by 2 %).
+  - MFlowFps, MFlowInter, MFlowBlur, the MFlowFps/MFlowInter blend fallback: the results are rounded, they truncated
+    before (bias up to -0.5 LSB). The MFlowFps / MFlowInter flow blends of 8-16 bit pixels are computed in float
+    (the formulas of the float pixels, mask m/255, time t/256) and rounded once; MFlowBlur and the blend fallback
+    are rounded integer. Measured against the float result on a real SD video (mean error of the interpolated
+    frames, LSB of the clip), MFlowFps mask=1: 8 bit bias -0.43 -> +0.01, mean absolute error 0.46 -> 0.24;
+    16 bit 127 -> 0.16; MFlowBlur 8 bit 0.33 -> 0.21. The gain is mainly for 10-16 bit (the 255/256 fix above);
+    at 8 bit the rounding changes the output by at most 4 LSB (3 from the rounding, 1 from float; MFlowBlur: 1 LSB).
+  - MFlowFps, MFlowInter: AVX2 and AVX-512 flow kernels for 8-16 bit (FlowInter, FlowInterExtra, FlowInterSimple),
+    the same results as the C code. Kernel time on SD, against C: AVX2 1.1-3.2x, AVX-512 1.7-4.8x faster (AVX-512
+    against AVX2 1.3-1.7x); e.g. MFlowFps 25->60 mask=2 pel=2 8 bit: run time 11.7 s -> 5.6 s (300 frames).
+    AVX-512 code in *_avx512b.cpp files (F, CD, BW, DQ, VL), dispatched on CPUF_AVX512_BASE, as in AviSynth+;
+    CMake: rules for *_avx512b.cpp, *_avx512.cpp now gets the AviSynth+ "FAST" flags.
   - Fix: MFlowFps mask=0 (and mask=2 when the extra vector frames are not usable) with pel=1: the forward vector was
     halved instead of scaled to the intermediate time, so frame rate ratios other than 2x (e.g. 25 -> 60) fetched
     the forward side from a wrong position (8 px motion at t=1/3: off by about 1.3 px). Since 2.7.0.22 (2.5.11.22 merge; 2.7.0.1 was correct).
