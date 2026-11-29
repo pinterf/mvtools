@@ -37,6 +37,9 @@ Change log
     CMake: rules for *_avx512b.cpp, *_avx512.cpp now gets the AviSynth+ "FAST" flags.
   - MFlow (fetch mode, 8-16 bit): AVX2 and AVX-512 fetch, the same results as the C code. The fetch time
     against C: AVX2 1.0-1.4x, AVX-512 1.4-2.1x faster; it is 5-10 % of the MFlow time.
+  - MFlowBlur (8-16 bit): AVX2 and AVX-512 kernels, the same results as the C code. Kernel time on SD against C:
+    AVX2 1.8-2.8x, AVX-512 3.0-4.3x faster; MFlowBlur frame time 1.3-1.5x / 1.4-1.8x (e.g. pel=2 8 bit blur=50,
+    300 frames: 7.3 s -> 4.6 s with AVX-512).
   - Fix: MFlowFps mask=0 (and mask=2 when the extra vector frames are not usable) with pel=1: the forward vector was
     halved instead of scaled to the intermediate time, so frame rate ratios other than 2x (e.g. 25 -> 60) fetched
     the forward side from a wrong position (8 px motion at t=1/3: off by about 1.3 px). Since 2.7.0.22 (2.5.11.22 merge; 2.7.0.1 was correct).

@@ -377,3 +377,44 @@ static void FlowInterSimple_NPel(
   }
 }
 
+// MFlowBlur, one pixel (prow: the reference row, x: the pixel column): the average of the centre and the samples
+// along the forward and backward vector, scaled by blur256 / 256. The C kernel (MVFlowBlur::FlowBlur), the row tails
+// of the SIMD kernels and their fallback for huge vectors (MaskFun_avx2.cpp, MaskFun_avx512b.cpp).
+template<typename pixel_t, int nLOGPEL>
+static MV_FORCEINLINE pixel_t FlowBlurPixel(const pixel_t *prow, int ref_pitch, int x,
+  int vxFull_F, int vyFull_F, int vxFull_B, int vyFull_B, int blur256, int prec)
+{
+  // type for sum of pixel_t pixels
+  typedef typename std::conditional < sizeof(pixel_t) == 4, float, int>::type accum_t;
+  const pixel_t *p = prow + (x << nLOGPEL);
+  accum_t bluredsum = p[0];
+  int nSamples = 1;
+  // one side: m samples at the steps v * blur256 / m (8 bit fraction), m from the larger component
+  auto side = [&](int rel_x, int rel_y) {
+    int vx0 = rel_x * blur256;
+    int vy0 = rel_y * blur256;
+    const int m = (std::max(abs(vx0), abs(vy0)) / prec) >> 8;
+    if (m > 0)
+    {
+      vx0 /= m;
+      vy0 /= m;
+      int vx = vx0;
+      int vy = vy0;
+      for (int i = 0; i < m; i++)
+      {
+        bluredsum += p[(vy >> 8) * ref_pitch + (vx >> 8)];
+        vx += vx0;
+        vy += vy0;
+      }
+      nSamples += m;
+    }
+  };
+  side(vxFull_F, vyFull_F); // forward
+  side(vxFull_B, vyFull_B); // backward
+  // average of the centre and the mF + mB path samples; integer: rounded (+ half divisor), float: exact
+  // (16 bit sum: <= 65535 * (mF + mB + 1), the samples are limited to the frame: fits int)
+  if constexpr (sizeof(pixel_t) == 4)
+    return bluredsum / nSamples;
+  else
+    return (pixel_t)((bluredsum + nSamples / 2) / nSamples);
+}

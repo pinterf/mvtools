@@ -286,3 +286,108 @@ FLOW_FETCH_INSTANTIATE(uint8_t, 2)
 FLOW_FETCH_INSTANTIATE(uint16_t, 0)
 FLOW_FETCH_INSTANTIATE(uint16_t, 1)
 FLOW_FETCH_INSTANTIATE(uint16_t, 2)
+
+// MFlowBlur (see FlowBlurPixel in MaskFun.hpp, the C): per pixel the centre and m samples per side, at the steps
+// v * blur256 / m, m = max(|vx|, |vy|) * blur256 / (256 * prec). In SIMD a lane group loops up to its largest m,
+// the lanes past their own m are masked off (the upsized vector field is smooth: the counts of the neighbours
+// are close). The integer divisions as in C (truncation, the signed ones toward zero): float quotient, then
+// corrected by the remainder, exact while the dividends are below 2^24 (the sum can be larger: its quotient is
+// below 65536, the float estimate is still within 1). A lane group with a scaled vector component of 2^24 or
+// more (blur far above 100 %) is done by the C code, as the row tail.
+
+// q = a / d for a >= 0, d > 0 (see above)
+static MV_FORCEINLINE __m512i DivU(__m512i a, __m512i d)
+{
+  const __m512i one = _mm512_set1_epi32(1);
+  __m512i q = _mm512_cvttps_epi32(_mm512_div_ps(_mm512_cvtepi32_ps(a), _mm512_cvtepi32_ps(d)));
+  const __m512i r = _mm512_sub_epi32(a, _mm512_mullo_epi32(q, d));
+  q = _mm512_mask_sub_epi32(q, _mm512_cmplt_epi32_mask(r, _mm512_setzero_si512()), q, one); // estimate 1 too large
+  q = _mm512_mask_add_epi32(q, _mm512_cmpge_epi32_mask(r, d), q, one);                      // estimate 1 too small
+  return q;
+}
+// a / d truncated toward zero (C), d > 0
+static MV_FORCEINLINE __m512i DivS(__m512i a, __m512i d)
+{
+  const __m512i q = DivU(_mm512_abs_epi32(a), d);
+  return _mm512_mask_sub_epi32(q, _mm512_cmplt_epi32_mask(a, _mm512_setzero_si512()), _mm512_setzero_si512(), q);
+}
+
+// the samples of one side: sum += p[(vy >> 8) * pitch + (vx >> 8) + base] at m steps, cnt += m
+template<typename pixel_t>
+static MV_FORCEINLINE void BlurSide(const pixel_t *p, __m512i base, __m512i pitchv, __m512i mdiv,
+  __m512i vx0, __m512i vy0, __m512i a, __m512i &sum, __m512i &cnt)
+{
+  const __m512i m = DivU(a, mdiv); // (a / prec) >> 8
+  const int mmax = _mm512_reduce_max_epi32(m);
+  if (mmax == 0)
+    return;
+  const __m512i one = _mm512_set1_epi32(1);
+  const __m512i mm = _mm512_max_epi32(m, one); // the lanes with m == 0 have no samples
+  const __m512i sx = DivS(vx0, mm);
+  const __m512i sy = DivS(vy0, mm);
+  const __m512i pixmask = _mm512_set1_epi32(sizeof(pixel_t) == 1 ? 0xFF : 0xFFFF);
+  __m512i vx = sx, vy = sy;
+  for (int i = 0; i < mmax; i++) {
+    const __mmask16 k = _mm512_cmpgt_epi32_mask(m, _mm512_set1_epi32(i)); // the lanes with i < m
+    const __m512i adr = _mm512_add_epi32(_mm512_add_epi32(_mm512_mullo_epi32(_mm512_srai_epi32(vy, 8), pitchv), _mm512_srai_epi32(vx, 8)), base);
+    const __m512i g = _mm512_mask_i32gather_epi32(_mm512_setzero_si512(), k, adr, reinterpret_cast<const int *>(p), (int)sizeof(pixel_t));
+    sum = _mm512_add_epi32(sum, _mm512_and_si512(g, pixmask));
+    vx = _mm512_add_epi32(vx, sx);
+    vy = _mm512_add_epi32(vy, sy);
+  }
+  cnt = _mm512_add_epi32(cnt, m);
+}
+
+template<typename pixel_t, int NPELL2>
+void FlowBlur_avx512b(uint8_t *pdst8, int dst_pitch, const uint8_t *pref8, int ref_pitch,
+  const short *VXFullB, const short *VXFullF, const short *VYFullB, const short *VYFullF,
+  int VPitch, int width, int height, int blur256, int prec)
+{
+  const int dpitch = dst_pitch / (int)sizeof(pixel_t);
+  const int rpitch = ref_pitch / (int)sizeof(pixel_t);
+  pixel_t *pdst = reinterpret_cast<pixel_t *>(pdst8);
+  const pixel_t *pref = reinterpret_cast<const pixel_t *>(pref8);
+  const __m512i laneStep = _mm512_slli_epi32(_mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), NPELL2);
+  const __m512i pitchv = _mm512_set1_epi32(rpitch);
+  const __m512i blurv = _mm512_set1_epi32(blur256);
+  const __m512i mdiv = _mm512_set1_epi32(256 * prec); // (a / prec) >> 8 == a / (256 * prec) for a >= 0
+  const __m512i big = _mm512_set1_epi32((1 << 24) - 1);
+  // prec out of the range of the SIMD division: all in C
+  const int widthN = (prec >= 1 && prec < (1 << 15)) ? (width & ~15) : 0;
+  for (int h = 0; h < height; h++) {
+    for (int w = 0; w < widthN; w += 16) {
+      const __m512i vxF0 = _mm512_mullo_epi32(_mm512_cvtepi16_epi32(LoadV16(VXFullF + w)), blurv);
+      const __m512i vyF0 = _mm512_mullo_epi32(_mm512_cvtepi16_epi32(LoadV16(VYFullF + w)), blurv);
+      const __m512i vxB0 = _mm512_mullo_epi32(_mm512_cvtepi16_epi32(LoadV16(VXFullB + w)), blurv);
+      const __m512i vyB0 = _mm512_mullo_epi32(_mm512_cvtepi16_epi32(LoadV16(VYFullB + w)), blurv);
+      const __m512i aF = _mm512_max_epi32(_mm512_abs_epi32(vxF0), _mm512_abs_epi32(vyF0));
+      const __m512i aB = _mm512_max_epi32(_mm512_abs_epi32(vxB0), _mm512_abs_epi32(vyB0));
+      if (_mm512_cmpgt_epi32_mask(_mm512_max_epi32(aF, aB), big) != 0) { // outside the exact float division
+        for (int x = w; x < w + 16; x++)
+          pdst[x] = FlowBlurPixel<pixel_t, NPELL2>(pref, rpitch, x, VXFullF[x], VYFullF[x], VXFullB[x], VYFullB[x], blur256, prec);
+        continue;
+      }
+      const __m512i base = _mm512_add_epi32(_mm512_set1_epi32(w << NPELL2), laneStep);
+      __m512i sum = Fetch<pixel_t, NPELL2>(pref, base, laneStep); // the centre
+      __m512i cnt = _mm512_set1_epi32(1);
+      BlurSide(pref, base, pitchv, mdiv, vxF0, vyF0, aF, sum, cnt); // forward
+      BlurSide(pref, base, pitchv, mdiv, vxB0, vyB0, aB, sum, cnt); // backward
+      Store16(pdst + w, DivU(_mm512_add_epi32(sum, _mm512_srli_epi32(cnt, 1)), cnt)); // rounded average
+    }
+    for (int x = widthN; x < width; x++)
+      pdst[x] = FlowBlurPixel<pixel_t, NPELL2>(pref, rpitch, x, VXFullF[x], VYFullF[x], VXFullB[x], VYFullB[x], blur256, prec);
+    pdst += dpitch;
+    pref += rpitch << NPELL2;
+    VXFullB += VPitch; VYFullB += VPitch; VXFullF += VPitch; VYFullF += VPitch;
+  }
+}
+
+#define FLOW_BLUR_INSTANTIATE(pixel_t, NPELL2) \
+template void FlowBlur_avx512b<pixel_t, NPELL2>(uint8_t *, int, const uint8_t *, int, \
+  const short *, const short *, const short *, const short *, int, int, int, int, int);
+FLOW_BLUR_INSTANTIATE(uint8_t, 0)
+FLOW_BLUR_INSTANTIATE(uint8_t, 1)
+FLOW_BLUR_INSTANTIATE(uint8_t, 2)
+FLOW_BLUR_INSTANTIATE(uint16_t, 0)
+FLOW_BLUR_INSTANTIATE(uint16_t, 1)
+FLOW_BLUR_INSTANTIATE(uint16_t, 2)

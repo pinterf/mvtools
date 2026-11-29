@@ -208,70 +208,27 @@ void MVFlowBlur::FlowBlur(BYTE * pdst8, int dst_pitch, const BYTE *pref8, int re
   pixel_t *pdst = reinterpret_cast<pixel_t *>(pdst8);
   const pixel_t *pref = reinterpret_cast<const pixel_t *>(pref8);
 
-  // type for sum of pixel_t pixels
-  typedef typename std::conditional < sizeof(pixel_t) == 4, float, int>::type accum_t;
+#ifdef INTEL_INTRINSICS
+  if constexpr (sizeof(pixel_t) <= 2) {
+    // the same results as the C (MaskFun_avx2.cpp, MaskFun_avx512b.cpp)
+    if ((cpuFlags & CPUF_AVX512_BASE) == CPUF_AVX512_BASE) {
+      FlowBlur_avx512b<pixel_t, nLOGPEL>(pdst8, dst_pitch * (int)sizeof(pixel_t), pref8, ref_pitch * (int)sizeof(pixel_t),
+        VXFullB, VXFullF, VYFullB, VYFullF, VPitch, width, height, blur256, prec);
+      return;
+    }
+    if (cpuFlags & CPUF_AVX2) {
+      FlowBlur_avx2<pixel_t, nLOGPEL>(pdst8, dst_pitch * (int)sizeof(pixel_t), pref8, ref_pitch * (int)sizeof(pixel_t),
+        VXFullB, VXFullF, VYFullB, VYFullF, VPitch, width, height, blur256, prec);
+      return;
+    }
+  }
+#endif
 
   // very slow, but precise motion blur
   for (int h = 0; h < height; h++)
   {
     for (int w = 0; w < width; w++)
-    {
-      int rel_x, rel_y;
-
-      accum_t bluredsum = pref[w << nLOGPEL];
-
-      // forward
-      rel_x = VXFullF[w];
-      rel_y = VYFullF[w];
-
-      int vxF0 = (rel_x * blur256);
-      int vyF0 = (rel_y * blur256);
-
-      int mF = (std::max(abs(vxF0), abs(vyF0)) / prec) >> 8;
-      if (mF > 0)
-      {
-        vxF0 /= mF;
-        vyF0 /= mF;
-        int vxF = vxF0;
-        int vyF = vyF0;
-        for (int i = 0; i < mF; i++)
-        {
-          pixel_t dstF = pref[(vyF >> 8)*ref_pitch + (vxF >> 8) + (w << nLOGPEL)];
-          bluredsum += dstF;
-          vxF += vxF0;
-          vyF += vyF0;
-        }
-      }
-
-      // backward
-      rel_x = VXFullB[w];
-      rel_y = VYFullB[w];
-
-      int vxB0 = (rel_x * blur256);
-      int vyB0 = (rel_y * blur256);
-      int mB = (std::max(abs(vxB0), abs(vyB0)) / prec) >> 8;
-      if (mB > 0)
-      {
-        vxB0 /= mB;
-        vyB0 /= mB;
-        int vxB = vxB0;
-        int vyB = vyB0;
-        for (int i = 0; i < mB; i++)
-        {
-          pixel_t dstB = pref[(vyB >> 8)*ref_pitch + (vxB >> 8) + (w << nLOGPEL)];
-          bluredsum += dstB;
-          vxB += vxB0;
-          vyB += vyB0;
-        }
-      }
-      // average of the centre and the mF + mB path samples; integer: rounded (+ half divisor), float: exact
-      // (16 bit sum: <= 65535 * (mF + mB + 1), the samples are limited to the frame: fits int)
-      const int nSamples = mF + mB + 1;
-      if constexpr (sizeof(pixel_t) == 4)
-        pdst[w] = bluredsum / nSamples;
-      else
-        pdst[w] = (pixel_t)((bluredsum + nSamples / 2) / nSamples);
-    }
+      pdst[w] = FlowBlurPixel<pixel_t, nLOGPEL>(pref, ref_pitch, w, VXFullF[w], VYFullF[w], VXFullB[w], VYFullB[w], blur256, prec);
     pdst += dst_pitch;
     pref += (ref_pitch << nLOGPEL); // ref_pitch is already doubled e.g. for nLogPel=2 (nPel=2), but vertically we have to step by 2 to reach the same height
     VXFullB += VPitch;

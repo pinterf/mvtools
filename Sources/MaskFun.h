@@ -134,6 +134,16 @@ void FlowFetch_avx2(uint8_t *pdst8, int dst_pitch, const uint8_t *pref8, int ref
 template<typename pixel_t, int NPELL2>
 void FlowFetch_avx512b(uint8_t *pdst8, int dst_pitch, const uint8_t *pref8, int ref_pitch,
   const short *VXFull, int VXPitch, const short *VYFull, int VYPitch, int width, int height, int time256);
+// MFlowBlur (MVFlowBlur::FlowBlur), 8 / 16 bit, the same results as the C (FlowBlurPixel in MaskFun.hpp).
+// MaskFun_avx2.cpp, MaskFun_avx512b.cpp
+template<typename pixel_t, int NPELL2>
+void FlowBlur_avx2(uint8_t *pdst8, int dst_pitch, const uint8_t *pref8, int ref_pitch,
+  const short *VXFullB, const short *VXFullF, const short *VYFullB, const short *VYFullF,
+  int VPitch, int width, int height, int blur256, int prec);
+template<typename pixel_t, int NPELL2>
+void FlowBlur_avx512b(uint8_t *pdst8, int dst_pitch, const uint8_t *pref8, int ref_pitch,
+  const short *VXFullB, const short *VXFullF, const short *VYFullB, const short *VYFullF,
+  int VPitch, int width, int height, int blur256, int prec);
 /* in 2 5.11.22 
 void FlowInterSimple(BYTE * pdst, int dst_pitch, const BYTE *prefB, const BYTE *prefF, int ref_pitch,
   short *VXFullB, short *VXFullF, short *VYFullB, short *VYFullF, BYTE *MaskB, BYTE *MaskF,
