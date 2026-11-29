@@ -311,7 +311,8 @@ FLOW_FETCH_INSTANTIATE(uint16_t, 2)
 // are close). The integer divisions as in C (truncation, the signed ones toward zero): float quotient, then
 // corrected by the remainder, exact while the dividends are below 2^24 (the sum can be larger: its quotient is
 // below 65536, the float estimate is still within 1). A lane group with a scaled vector component of 2^24 or
-// more (blur far above 100 %) is done by the C code, as the row tail.
+// more is done by the C code, as the row tail (a guard only: blur is limited to 200 %, blur256 <= 256, and
+// |v| <= 32767, so |v * blur256| < 2^24).
 
 // q = a / d for a >= 0, d > 0 (see above)
 static MV_FORCEINLINE __m256i DivU(__m256i a, __m256i d)
