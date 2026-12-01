@@ -39,6 +39,13 @@
 // ALIGN_PLANES aligns the sourceblock UNLESS overlap != 0 OR special case: MMX function AND Block=16, Overlap = 8
 // ALIGN_SOURCEBLOCK creates aligned copy of Source block. Set it to 1 if you don't want alignment.
 #define ALIGN_SOURCEBLOCK (16)
+// Alignment of the buffers holding the aligned source block copy (and the DCT work blocks). The row pitch of the
+// copy stays ALIGN_SOURCEBLOCK aligned, so e.g. a 16 pixel wide 8 bit block has contiguous rows (pitch 16): a SIMD
+// load of 32/64 bytes reads 2/4 rows at once. With only 16 byte alignment every other 32 byte load (and every
+// 64 byte load) would cross a cache line, which costs extra (a 16x16 SAD reading the copy this way measured
+// ~8-10 % slower on an i7-11700). Only the luma copy starts at the buffer start; the chroma copies follow it
+// at 16 byte steps.
+#define ALIGN_SOURCEBLOCK_BUFFER (64)
 
 //this options make things usually slower
 // complex check in lumaSAD & DCT code in SearchMV / PseudoEPZ
