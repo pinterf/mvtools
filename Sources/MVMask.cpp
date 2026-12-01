@@ -272,9 +272,6 @@ PVideoFrame __stdcall MVMask::GetFrame(int n, IScriptEnvironment* env)
 
   PVideoFrame mvn = mvClip.GetFrame(n, env);
   mvClip.Update(mvn, env);
-#if defined(INTEL_INTRINSICS) && !defined(_M_X64)
-  _mm_empty();
-#endif
 
   // 8 bit work plane of the 32 bit float output, luma size (the biggest plane; edge_ext: the block grid size)
   std::vector<uint8_t> tmpMask;

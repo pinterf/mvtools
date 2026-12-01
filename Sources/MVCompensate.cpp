@@ -587,9 +587,6 @@ PVideoFrame __stdcall MVCompensate::GetFrame(int n, IScriptEnvironment* env_ptr)
     }
   }
 
-#if defined(INTEL_INTRINSICS) && !defined(_M_X64)
-  _mm_empty(); // (we may use double-float somewhere) Fizick
-#endif
 
   _mv_clip_ptr = 0;
 

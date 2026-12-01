@@ -609,9 +609,6 @@ PVideoFrame __stdcall MVBlockFps::GetFrame(int n, IScriptEnvironment* env)
   int nHeightEUV = nHeightE / yRatioUVs[1];
   int nWidthEUV = nWidthE / xRatioUVs[1];
 
-#if defined(INTEL_INTRINSICS) && !defined(_M_X64)
-  _mm_empty();  // paranoya
-#endif
   // intermediate product may be very large! Now I know how to multiply int64
   int nleft = (int)(int64_t(n)* fa / fb);
   int time256 = int((double(n)*double(fa) / double(fb) - nleft) * 256 + 0.5);

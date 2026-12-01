@@ -1084,9 +1084,6 @@ static void plane_copy_8_to_16_c(uint8_t *dstp, int dstpitch, const uint8_t *src
 
   //-------------------------------------------------------------------------
 
-#if defined(INTEL_INTRINSICS) && !defined(_M_X64)
-  _mm_empty(); // (we may use double-float somewhere) Fizick
-#endif
 
   PROFILE_STOP(MOTION_PROFILE_COMPENSATION);
 
