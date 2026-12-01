@@ -30,6 +30,8 @@ Change log
     frames, LSB of the clip), MFlowFps mask=1: 8 bit bias -0.43 -> +0.01, mean absolute error 0.46 -> 0.24;
     16 bit 127 -> 0.16; MFlowBlur 8 bit 0.33 -> 0.21. The gain is mainly for 10-16 bit (the 255/256 fix above);
     at 8 bit the rounding changes the output by at most 4 LSB (3 from the rounding, 1 from float; MFlowBlur: 1 LSB).
+    Note: on aarch64 the float blends fuse multiply-adds (as the 32 bit float formats already did), so the 8-16 bit
+    MFlowFps / MFlowInter output now differs slightly between aarch64 and x86; SIMD and C are equal on both.
   - MFlowFps, MFlowInter: AVX2 and AVX-512 flow kernels for 8-16 bit (FlowInter, FlowInterExtra, FlowInterSimple),
     the same results as the C code. Kernel time on SD, against C: AVX2 1.1-3.2x, AVX-512 1.7-4.8x faster (AVX-512
     against AVX2 1.3-1.7x); e.g. MFlowFps 25->60 mask=2 pel=2 8 bit: run time 11.7 s -> 5.6 s (300 frames).
@@ -57,6 +59,13 @@ Change log
   - Fix: MMask: the chroma below the vector frame was not filled when the input clip is taller than the vector clip
     (luma: fixed in 2.7.19.22, the chroma height was still taken from the vector clip). Since the original code.
   - Fix: MMask: kind other than 0..5 gave an uninitialized mask; error now.
+  - Fix: MMask with 32 bit float clips: the mask was not written (only the kind=5 luma copy), the output was
+    whatever the frame buffer held, could differ from run to run. Now it is the 8 bit mask / 255 in every plane
+    (0..1, the U/V planes as well; kind=3..5: zero vector at 128/255), scene change: Ysc / 255.
+  - MMask with 10-16 bit clips: the 8 bit mask is stretched to the full range, 0..255 -> 0..max_pixel_value
+    (v * max / 255 rounded, as ConvertBits(fulls=true, fulld=true); 16 bit: v * 257), in every plane, also the
+    scene change value Ysc. It was shifted (v << (bits-8)) with 255 alone mapped to max: e.g. 16 bit 254 -> 65024,
+    255 -> 65535. The 10-16 bit mask values change (up to +255 at 16 bit); 0 and 255 are unchanged.
   - Doc: MMask: the time parameter (kind=1, 2) added; kind=3, 4, 5 are scaled by ml (x*100/ml+128, since 2.5.11.22).
   - MFlowFps mask=0 (and mask=2 without usable extra vector frames) with pel=1: every pixel is fetched with its own
     vector. The paired pel=1 code fetched the odd pixel with the even pixel's vector (an intended approximation for

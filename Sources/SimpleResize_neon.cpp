@@ -52,9 +52,8 @@ static int VRow_neon(dst_t *dstp, const float *r1, const float *r2, float w, int
   const int16x8_t minY = vdupq_n_s16((int16_t)-(y << p.nPelLog2));
   const int16x8_t maxY = vdupq_n_s16((int16_t)(((p.real_height - y) << p.nPelLog2) - 1));
   // OUT_U16_MASK
-  const int16x8_t shift = vdupq_n_s16((int16_t)(p.bits_per_pixel - 8));
-  const int16x8_t v255 = vdupq_n_s16(255);
-  const int16x8_t vmax = vdupq_n_s16((int16_t)((1 << p.bits_per_pixel) - 1));
+  const float32x4_t mul = vdupq_n_f32(p.mask_mul);
+  const float32x4_t half = vdupq_n_f32(0.5f);
 
   int x = 0;
   for (; x + 8 <= row_size; x += 8) {
@@ -65,9 +64,11 @@ static int VRow_neon(dst_t *dstp, const float *r1, const float *r2, float w, int
       vst1_u8(reinterpret_cast<uint8_t *>(dstp + x), vqmovun_s16(v));
     }
     else if constexpr (OUTK == SimpleResize::OUT_U16_MASK) {
-      const uint16x8_t full = vceqq_s16(v, v255); // 255 -> max_pixel_value
-      const int16x8_t r = vbslq_s16(full, vmax, vshlq_s16(v, shift));
-      vst1q_u16(reinterpret_cast<uint16_t *>(dstp + x), vreinterpretq_u16_s16(r));
+      // StretchMask: (int)(v * mask_mul + 0.5f) in float (exact also if fused, see StretchMask)
+      const uint16x8_t u = vreinterpretq_u16_s16(v);
+      const uint32x4_t lo = vcvtq_u32_f32(vaddq_f32(vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(u))), mul), half));
+      const uint32x4_t hi = vcvtq_u32_f32(vaddq_f32(vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_high_u16(u))), mul), half));
+      vst1q_u16(reinterpret_cast<uint16_t *>(dstp + x), vcombine_u16(vqmovn_u32(lo), vqmovn_u32(hi)));
     }
     else {
       if constexpr (ISX) {

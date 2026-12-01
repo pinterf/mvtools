@@ -23,6 +23,20 @@
 #include	"types.h"
 #include <stdint.h>
 
+// 8 bit mask value (0..255) -> 10-16 bit mask, full scale: 0..255 is stretched to 0..max_pixel_value, rounded.
+// The same float formula as AviSynth+ ConvertBits(fulls=true, fulld=true): (int)(v * (max / 255.0f) + 0.5f);
+// 16 bit: v * 257 exactly. For every v and 9-16 bits it gives the exactly rounded v * max / 255, also when the
+// compiler fuses the multiply-add, so the C and SIMD paths (with or without FMA) are equal.
+static inline float StretchMaskMul(int bits_per_pixel)
+{
+  return (float)((1 << bits_per_pixel) - 1) / 255.0f;
+}
+
+static inline int StretchMask(int v, float mul)
+{
+  return (int)(v * mul + 0.5f);
+}
+
 
 class SimpleResize
 {
@@ -30,17 +44,17 @@ public:
   // the kinds of output; the input is uint8_t (masks) or short (vectors)
   enum OutKind {
     OUT_U8,       // 8 bit mask -> 8 bit mask
-    OUT_U16_MASK, // 8 bit mask -> 10-16 bit mask (255 -> max_pixel_value)
+    OUT_U16_MASK, // 8 bit mask -> 10-16 bit mask, full scale (255 -> max_pixel_value), see StretchMask
     OUT_VECTOR    // short vector component -> short, limited so it does not point out of the frame
   };
 
   // parameters of the output conversion
   struct OutParams {
-    int bits_per_pixel; // OUT_U16_MASK
     int nPelLog2;       // OUT_VECTOR: the vectors are in pel units
     bool isXpart;       // OUT_VECTOR: x or y component
     int real_width;     // OUT_VECTOR: the frame size (the upsized grid may be larger)
     int real_height;
+    float mask_mul;     // OUT_U16_MASK: max_pixel_value / 255.0f (StretchMask)
   };
 
 private:

@@ -208,7 +208,7 @@ static MV_FORCEINLINE dst_t ConvertMask(int v, const SimpleResize::OutParams &p)
   if constexpr (OUTK == SimpleResize::OUT_U8)
     return (dst_t)v; // 0..255: a convex blend of 8 bit values
   else
-    return (dst_t)(v >= 255 ? (1 << p.bits_per_pixel) - 1 : v << (p.bits_per_pixel - 8)); // 255 -> max_pixel_value
+    return (dst_t)StretchMask(v, p.mask_mul);
 }
 
 #ifdef INTEL_INTRINSICS
@@ -256,9 +256,9 @@ void SimpleResize::ResizeV(dst_t *dstp, int dst_pitch, int row_size, int height,
       const __m128i minYv = _mm_set1_epi16((short)minY);
       const __m128i maxYv = _mm_set1_epi16((short)maxY);
       // OUT_U16_MASK
-      const __m128i shift = _mm_cvtsi32_si128(p.bits_per_pixel - 8);
-      const __m128i v255 = _mm_set1_epi16(255);
-      const __m128i vmax = _mm_set1_epi16((short)((1 << p.bits_per_pixel) - 1));
+      const __m128 mul = _mm_set1_ps(p.mask_mul);
+      const __m128 half = _mm_set1_ps(0.5f);
+      const __m128i bias = _mm_set1_epi16(-32768);
 
       for (; x + 8 <= row_size; x += 8) {
         // 8 results as int16: masks 0..255, vectors in the short range
@@ -267,8 +267,13 @@ void SimpleResize::ResizeV(dst_t *dstp, int dst_pitch, int row_size, int height,
           _mm_storel_epi64(reinterpret_cast<__m128i *>(dstp + x), _mm_packus_epi16(v, v));
         }
         else if constexpr (OUTK == OUT_U16_MASK) {
-          __m128i full = _mm_cmpeq_epi16(v, v255); // 255 -> max_pixel_value
-          v = _mm_or_si128(_mm_and_si128(full, vmax), _mm_andnot_si128(full, _mm_sll_epi16(v, shift)));
+          // StretchMask: (int)(v * mask_mul + 0.5f) in float; 0..65535 packed as unsigned with SSE2 only:
+          // packs_epi32 of the values biased by -32768, then the bias back
+          const __m128i zero = _mm_setzero_si128();
+          __m128i lo = _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(_mm_cvtepi32_ps(_mm_unpacklo_epi16(v, zero)), mul), half));
+          __m128i hi = _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(_mm_cvtepi32_ps(_mm_unpackhi_epi16(v, zero)), mul), half));
+          const __m128i bias32 = _mm_set1_epi32(32768);
+          v = _mm_add_epi16(_mm_packs_epi32(_mm_sub_epi32(lo, bias32), _mm_sub_epi32(hi, bias32)), bias);
           _mm_storeu_si128(reinterpret_cast<__m128i *>(dstp + x), v);
         }
         else {
@@ -308,7 +313,7 @@ void SimpleResize::ResizeV(dst_t *dstp, int dst_pitch, int row_size, int height,
 void SimpleResize::SimpleResizeDo_uint8_to_uint16(uint8_t *dstp, int row_size, int height, int dst_pitch,
   const uint8_t* srcp, int /*src_row_size*/, int src_pitch, int bits_per_pixel)
 {
-  OutParams p = { bits_per_pixel, 0, true, 0, 0 };
+  OutParams p = { 0, true, 0, 0, StretchMaskMul(bits_per_pixel) };
   ResizeH(srcp, src_pitch);
   ResizeV<OUT_U16_MASK>(reinterpret_cast<uint16_t *>(dstp), dst_pitch / (int)sizeof(uint16_t), row_size, height, p);
 }
@@ -316,7 +321,7 @@ void SimpleResize::SimpleResizeDo_uint8_to_uint16(uint8_t *dstp, int row_size, i
 void SimpleResize::SimpleResizeDo_uint8(uint8_t *dstp, int row_size, int height, int dst_pitch,
   const uint8_t* srcp, int /*src_row_size*/, int src_pitch)
 {
-  OutParams p = { 8, 0, true, 0, 0 };
+  OutParams p = { 0, true, 0, 0, 1.0f };
   ResizeH(srcp, src_pitch);
   ResizeV<OUT_U8>(dstp, dst_pitch, row_size, height, p);
 }
@@ -329,7 +334,7 @@ void SimpleResize::SimpleResizeDo_int16(short *dstp, int row_size, int height, i
   const short* srcp, int /*src_row_size*/, int src_pitch, int nPel, bool isXpart, int real_width, int real_height)
 {
   const int nPelLog2 = nPel == 4 ? 2 : nPel == 2 ? 1 : 0;
-  OutParams p = { 16, nPelLog2, isXpart, real_width, real_height };
+  OutParams p = { nPelLog2, isXpart, real_width, real_height, 1.0f };
   ResizeH(srcp, src_pitch);
   ResizeV<OUT_VECTOR>(dstp, dst_pitch, row_size, height, p);
 }

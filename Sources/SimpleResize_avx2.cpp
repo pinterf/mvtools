@@ -59,9 +59,8 @@ static int VRow_avx2(dst_t *dstp, const float *r1, const float *r2, float w, int
   const __m256i minY = _mm256_set1_epi16((short)-(y << p.nPelLog2));
   const __m256i maxY = _mm256_set1_epi16((short)(((p.real_height - y) << p.nPelLog2) - 1));
   // OUT_U16_MASK
-  const __m128i shift = _mm_cvtsi32_si128(p.bits_per_pixel - 8);
-  const __m256i v255 = _mm256_set1_epi16(255);
-  const __m256i vmax = _mm256_set1_epi16((short)((1 << p.bits_per_pixel) - 1));
+  const __m256 mul = _mm256_set1_ps(p.mask_mul);
+  const __m256 half = _mm256_set1_ps(0.5f);
 
   int x = 0;
   for (; x + 16 <= row_size; x += 16) {
@@ -74,8 +73,11 @@ static int VRow_avx2(dst_t *dstp, const float *r1, const float *r2, float w, int
       _mm_storeu_si128(reinterpret_cast<__m128i *>(dstp + x), b);
     }
     else if constexpr (OUTK == SimpleResize::OUT_U16_MASK) {
-      __m256i full = _mm256_cmpeq_epi16(v, v255); // 255 -> max_pixel_value
-      v = _mm256_blendv_epi8(_mm256_sll_epi16(v, shift), vmax, full);
+      // StretchMask: (int)(v * mask_mul + 0.5f) in float (exact also if fused, see StretchMask)
+      __m256i lo = _mm256_cvttps_epi32(_mm256_add_ps(_mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepu16_epi32(_mm256_castsi256_si128(v))), mul), half));
+      __m256i hi = _mm256_cvttps_epi32(_mm256_add_ps(_mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepu16_epi32(_mm256_extracti128_si256(v, 1))), mul), half));
+      // packus works per 128 bit lane (lo0-3 hi0-3 | lo4-7 hi4-7): the 64 bit quarters are put back in order
+      v = _mm256_permute4x64_epi64(_mm256_packus_epi32(lo, hi), _MM_SHUFFLE(3, 1, 2, 0));
       _mm256_storeu_si256(reinterpret_cast<__m256i *>(dstp + x), v);
     }
     else {

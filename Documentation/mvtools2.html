@@ -1219,6 +1219,12 @@ MDegrain1(super, bv, fv, thSAD=400)</pre>
     to this intermediate time along the vectors. Default 100 (the full vector). The other kinds do not use it.</p>
     <p class="var">Ysc</p>
     <p>This is the value taken by the mask on scene change.</p>
+    <p>
+        Bit depths: the values above (0..255, 128 for the zero vector of kind=3..5, <var>Ysc</var>) are 8 bit values,
+        the same in every plane (the U/V planes hold the mask as well, except for kind=5).
+        10-16 bit clips: stretched to the full range, value * max_pixel_value / 255 rounded (as
+        ConvertBits(fulls=true, fulld=true)); 32 bit float clips: value / 255 (0..1 in every plane).
+    </p>
 
     <h3>MSCDetection</h3>
 <pre class="proto">MSCDetection (
@@ -2425,6 +2431,8 @@ Planar2Interleaved() # convert back to normal interleave YUY2
             frames, LSB of the clip), MFlowFps mask=1: 8 bit bias -0.43 -&gt; +0.01, mean absolute error 0.46 -&gt; 0.24;
             16 bit 127 -&gt; 0.16; MFlowBlur 8 bit 0.33 -&gt; 0.21. The gain is mainly for 10-16 bit (the 255/256 fix above);
             at 8 bit the rounding changes the output by at most 4 LSB (3 from the rounding, 1 from float; MFlowBlur: 1 LSB).
+            Note: on aarch64 the float blends fuse multiply-adds (as the 32 bit float formats already did), so the 8-16 bit
+            MFlowFps / MFlowInter output now differs slightly between aarch64 and x86; SIMD and C are equal on both.
         </li>
         <li>
             MFlowFps, MFlowInter: AVX2 and AVX-512 flow kernels for 8-16 bit (FlowInter, FlowInterExtra, FlowInterSimple),
@@ -2440,7 +2448,7 @@ Planar2Interleaved() # convert back to normal interleave YUY2
         <li>
             MFlowBlur (8-16 bit): AVX2 and AVX-512 kernels, the same results as the C code. Kernel time on SD against C:
             AVX2 1.8-2.8x, AVX-512 3.0-4.3x faster; MFlowBlur frame time 1.3-1.5x / 1.4-1.8x (e.g. pel=2 8 bit blur=50,
-            300 frames: 7.3 s -> 4.6 s with AVX-512).
+            300 frames: 7.3 s -&gt; 4.6 s with AVX-512).
         </li>
         <li>
             Fix: MFlowFps mask=0 (and mask=2 when the extra vector frames are not usable) with pel=1: the forward vector was
@@ -2448,7 +2456,7 @@ Planar2Interleaved() # convert back to normal interleave YUY2
             the forward side from a wrong position (8 px motion at t=1/3: off by about 1.3 px). Since 2.7.0.22 (2.5.11.22 merge; 2.7.0.1 was correct).
         </li>
         <li>
-            - MFlow, MFlowInter, MFlowFps, MFlowBlur, MBlockFps, MMask: new upsizer of the vector and mask fields (block grid to
+            MFlow, MFlowInter, MFlowFps, MFlowBlur, MBlockFps, MMask: new upsizer of the vector and mask fields (block grid to
             the frame size): exact positions and weights (float), one rounding (it rounded twice with 8 bit weights; even on
             smooth fields 12-16 % of the values were 1 off), vectors rounded symmetrically (half away from zero).
             Against an exact bilinear reference: always the correctly rounded value (max error 0.5).
@@ -2470,10 +2478,21 @@ Planar2Interleaved() # convert back to normal interleave YUY2
             Fix: MMask: kind other than 0..5 gave an uninitialized mask; error now.
         </li>
         <li>
+            Fix: MMask with 32 bit float clips: the mask was not written (only the kind=5 luma copy), the output was
+            whatever the frame buffer held, could differ from run to run. Now it is the 8 bit mask / 255 in every plane
+            (0..1, the U/V planes as well; kind=3..5: zero vector at 128/255), scene change: <var>Ysc</var> / 255.
+        </li>
+        <li>
+            MMask with 10-16 bit clips: the 8 bit mask is stretched to the full range, 0..255 -&gt; 0..max_pixel_value
+            (v * max / 255 rounded, as ConvertBits(fulls=true, fulld=true); 16 bit: v * 257), in every plane, also the
+            scene change value <var>Ysc</var>. It was shifted (v &lt;&lt; (bits-8)) with 255 alone mapped to max: e.g. 16 bit 254 -&gt; 65024,
+            255 -&gt; 65535. The 10-16 bit mask values change (up to +255 at 16 bit); 0 and 255 are unchanged.
+        </li>
+        <li>
             Doc: MMask: the time parameter (kind=1, 2) added; kind=3, 4, 5 are scaled by ml (x*100/ml+128, since 2.5.11.22).
         </li>
         <li>
-            - MFlowFps mask=0 (and mask=2 without usable extra vector frames) with pel=1: every pixel is fetched with its own
+            MFlowFps mask=0 (and mask=2 without usable extra vector frames) with pel=1: every pixel is fetched with its own
             vector. The paired pel=1 code fetched the odd pixel with the even pixel's vector (an intended approximation for
             speed in the original code, when the per-pixel loop was costly): 2-3 % of the pixels differed
             at the edges of the moving areas (8 bit SD: mean 0.11-0.14 LSB, up to 220). The flow kernel is 23-35 % slower
