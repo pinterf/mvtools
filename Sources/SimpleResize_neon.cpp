@@ -15,10 +15,9 @@
 // Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA, or visit
 // http://www.gnu.org/copyleft/gpl.html .
 
-// The same results as the C code as GCC (and Clang with -ffp-contract=fast) compiles it for aarch64: there the C
-// a + (b - a) * w is contracted to a fused multiply-add, here it is vfmaq_f32(a, b - a, w).
-// (MSVC ARM64 does not contract the C: 1 ULP differences of the unrounded values are possible there, the rounded
-// results differ only when such a value is at a rounding boundary.)
+// The same results as the C code: a + (b - a) * w with a separate multiply and add, no fused multiply-add (this
+// file and SimpleResize.cpp are compiled with -ffp-contract=off, CMake; GCC would contract vmulq + vaddq as well).
+// So the results are also the same as on x86 (C, SSE2, AVX2).
 
 #include "SimpleResize.h"
 #include "def.h"
@@ -30,7 +29,7 @@ static MV_FORCEINLINE int32x4_t BlendRound_neon(const float *r1, const float *r2
 {
   const float32x4_t h1 = vld1q_f32(r1);
   const float32x4_t h2 = vld1q_f32(r2);
-  const float32x4_t v = vfmaq_f32(h1, vsubq_f32(h2, h1), w);
+  const float32x4_t v = vaddq_f32(h1, vmulq_f32(vsubq_f32(h2, h1), w));
   uint32x4_t half = vreinterpretq_u32_f32(vdupq_n_f32(0.5f));
   if constexpr (awayFromZero)
     half = vorrq_u32(half, vandq_u32(vreinterpretq_u32_f32(v), vdupq_n_u32(0x80000000u))); // +-0.5 with the sign of v
@@ -112,8 +111,8 @@ int SimpleResize_HRow_neon(float *h, const float *src, const int *base, const ui
     const float32x4_t b0 = vreinterpretq_f32_u8(vqtbl2q_u8(window, ix.val[1]));
     const float32x4_t a1 = vreinterpretq_f32_u8(vqtbl2q_u8(window, ix.val[2]));
     const float32x4_t b1 = vreinterpretq_f32_u8(vqtbl2q_u8(window, ix.val[3]));
-    vst1q_f32(h + x, vfmaq_f32(a0, vsubq_f32(b0, a0), vld1q_f32(weight + x)));
-    vst1q_f32(h + x + 4, vfmaq_f32(a1, vsubq_f32(b1, a1), vld1q_f32(weight + x + 4)));
+    vst1q_f32(h + x, vaddq_f32(a0, vmulq_f32(vsubq_f32(b0, a0), vld1q_f32(weight + x))));
+    vst1q_f32(h + x + 4, vaddq_f32(a1, vmulq_f32(vsubq_f32(b1, a1), vld1q_f32(weight + x + 4))));
   }
   return x;
 }

@@ -1466,6 +1466,7 @@
     <ClCompile Include="Interface.cpp" />
     <ClCompile Include="Interpolation.cpp" />
     <ClCompile Include="MaskFun.cpp" />
+    <ClCompile Include="MaskFun_flow.cpp" />
     <ClCompile Include="MaskFun_avx512b.cpp">
       <EnableEnhancedInstructionSet Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">AdvancedVectorExtensions512</EnableEnhancedInstructionSet>
       <EnableEnhancedInstructionSet Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">AdvancedVectorExtensions512</EnableEnhancedInstructionSet>

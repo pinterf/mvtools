@@ -118,6 +118,14 @@ elseif(ENABLE_INTEL_SIMD)
   set_source_files_properties(${SRCS_AVX512B} PROPERTIES COMPILE_FLAGS " -mfma -mbmi2 -mavx512f -mavx512cd -mavx512bw -mavx512dq -mavx512vl ")
 endif()
 
+# The flow interpolation kernels, the vector / mask upsizer and the masks (occlusion, SAD, MMask): no fused
+# multiply-add on any platform, so the results are the same on x86 and aarch64 (see MaskFun.hpp,
+# SimpleResize.cpp). A file option, not a pragma: Clang with -ffp-contract=fast (aarch64) ignores the pragma.
+if(NOT MSVC)
+  set_property(SOURCE MaskFun.cpp MaskFun_flow.cpp MaskFun_neon.cpp SimpleResize.cpp SimpleResize_neon.cpp MVMask.cpp
+    APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
+endif()
+
 
 # Specify include directories
 target_include_directories(${ProjectName} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

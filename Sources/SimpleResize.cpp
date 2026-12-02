@@ -31,9 +31,9 @@
 // limited to the frame.
 // Rounding: the masks (>= 0) half up; the vectors (signed) half away from zero, symmetric: a negated vector field
 // is upsized to the negated result (as the chroma vectors, mv_to_chroma).
-// C, SSE2 and AVX2 give the same results: the same float operations in the same order (no fused multiply-add).
-// aarch64: GCC contracts the C a + (b - a) * w into a fused multiply-add (Clang with -ffp-contract=fast too),
-// the NEON code fuses the same way (vfmaq), so NEON == C there as well.
+// C, SSE2, AVX2 and NEON give the same results, on x86 and aarch64: the same float operations in the same order,
+// no fused multiply-add (this file and SimpleResize_neon.cpp are compiled with -ffp-contract=off, CMake: GCC on
+// aarch64, and Clang there with -ffp-contract=fast, would contract a + (b - a) * w; SimpleResize_avx2.cpp: pragma).
 //
 // Up to 2.7.49 integer, 8 bit weights (w = 0..256), vertical pass first (on the grid width), then horizontal
 // per output pixel, each rounded:

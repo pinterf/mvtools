@@ -225,6 +225,16 @@ void MVFlow::Fetch(BYTE * pdst, int dst_pitch, const BYTE *pref, int ref_pitch, 
     }
   }
 #endif
+#ifdef NEON_INTRINSICS
+  if constexpr (sizeof(pixel_t) <= 2) {
+    // the same results as the C (MaskFun_neon.cpp)
+    if (cpuFlags & CPUF_ARM_NEON) {
+      auto k = nPel == 1 ? FlowFetch_neon<pixel_t, 0> : nPel == 2 ? FlowFetch_neon<pixel_t, 1> : FlowFetch_neon<pixel_t, 2>;
+      k(pdst, dst_pitch, pref, ref_pitch, VXFull, VXPitch, VYFull, VYPitch, width, height, time256);
+      return;
+    }
+  }
+#endif
   if (nPel == 1)
   {
     Fetch_NPel <pixel_t,/*T256P,*/ 0>(pdst, dst_pitch, pref, ref_pitch, VXFull, VXPitch, VYFull, VYPitch, width, height, time256);

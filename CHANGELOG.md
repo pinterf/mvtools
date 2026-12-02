@@ -30,8 +30,7 @@ Change log
     frames, LSB of the clip), MFlowFps mask=1: 8 bit bias -0.43 -> +0.01, mean absolute error 0.46 -> 0.24;
     16 bit 127 -> 0.16; MFlowBlur 8 bit 0.33 -> 0.21. The gain is mainly for 10-16 bit (the 255/256 fix above);
     at 8 bit the rounding changes the output by at most 4 LSB (3 from the rounding, 1 from float; MFlowBlur: 1 LSB).
-    Note: on aarch64 the float blends fuse multiply-adds (as the 32 bit float formats already did), so the 8-16 bit
-    MFlowFps / MFlowInter output now differs slightly between aarch64 and x86; SIMD and C are equal on both.
+    No fused multiply-add on any platform (see the aarch64 item below): the same results on x86 and aarch64.
   - MFlowFps, MFlowInter: AVX2 and AVX-512 flow kernels for 8-16 bit (FlowInter, FlowInterExtra, FlowInterSimple),
     the same results as the C code. Kernel time on SD, against C: AVX2 1.1-3.2x, AVX-512 1.7-4.8x faster (AVX-512
     against AVX2 1.3-1.7x); e.g. MFlowFps 25->60 mask=2 pel=2 8 bit: run time 11.7 s -> 5.6 s (300 frames).
@@ -42,6 +41,16 @@ Change log
   - MFlowBlur (8-16 bit): AVX2 and AVX-512 kernels, the same results as the C code. Kernel time on SD against C:
     AVX2 1.8-2.8x, AVX-512 3.0-4.3x faster; MFlowBlur frame time 1.3-1.5x / 1.4-1.8x (e.g. pel=2 8 bit blur=50,
     300 frames: 7.3 s -> 4.6 s with AVX-512).
+  - MFlowFps, MFlowInter, MFlow (8-16 bit): aarch64 NEON flow kernels (FlowInter, FlowInterExtra, FlowInterSimple,
+    the MFlow fetch), the same results as the C code. On a Raspberry Pi 5 (Cortex-A76, SD, pel=2, one thread) the
+    kernels are 1.2-1.7x faster than C (the fetches wait for memory, NEON has no gather); run time MFlowFps 25->60
+    mask=2 -16 %, MFlowInter -13 %, MFlowFps mask=1 -5 %, MFlow -3 %. MFlowBlur stays C on aarch64: a NEON kernel
+    gave no gain. (Internal: the flow kernel dispatch moved from MaskFun.cpp to MaskFun_flow.cpp.)
+  - aarch64: the flow kernels, the vector / mask upsizer and the masks (occlusion, SAD, MMask) are computed without
+    fused multiply-add, as on x86 (CMake, GCC and Clang: -ffp-contract=off for MaskFun.cpp, MaskFun_flow.cpp,
+    MaskFun_neon.cpp, SimpleResize.cpp, SimpleResize_neon.cpp, MVMask.cpp; the NEON upsizer uses no vfmaq).
+    MFlow, MFlowFps, MFlowInter, MFlowBlur and MMask give the same output on x86 and aarch64 for 8-16 bit clips
+    (32 bit float clips and the DCT modes may still differ slightly, see 2.7.48). Speed: the same within 1-2 %.
   - Fix: MFlowFps mask=0 (and mask=2 when the extra vector frames are not usable) with pel=1: the forward vector was
     halved instead of scaled to the intermediate time, so frame rate ratios other than 2x (e.g. 25 -> 60) fetched
     the forward side from a wrong position (8 px motion at t=1/3: off by about 1.3 px). Since 2.7.0.22 (2.5.11.22 merge; 2.7.0.1 was correct).
@@ -50,7 +59,8 @@ Change log
     smooth fields 12-16 % of the values were 1 off), vectors rounded symmetrically (half away from zero).
     Against an exact bilinear reference: always the correctly rounded value (max error 0.5).
     Horizontal pass on the block grid rows only, then a streaming vertical pass; SSE2, new AVX2 and NEON code
-    (same results as C). Upsizer 3-4x faster; MFlowFps 25->60 on SD: total run time -8 .. -15 %.
+    (same results as C; no fused multiply-add, also on aarch64). Upsizer 3-4x faster; MFlowFps 25->60 on SD: total
+    run time -8 .. -15 %.
   - Fix: MMask kind=1 (SAD): the mask depended on thSCD1: thSCD1 above 16320 (e.g. 99999 to switch off the scene
     change detection) made it about 4x stronger. The normalization took the scaled thSCD1 / thSCD1, the scaling
     clamps thSCD1 first; now a fixed reference is scaled (MVClip::ScaleSADFrom8x8). Since 2.7.17.22.

@@ -126,6 +126,23 @@ void FlowInterExtra_avx512b(uint8_t *pdst8, int dst_pitch, const uint8_t *prefB8
   short *VXFullB, short *VXFullF, short *VYFullB, short *VYFullF, uint8_t *MaskB, uint8_t *MaskF,
   int VPitch, int width, int height, int time256,
   short *VXFullBB, short *VXFullFF, short *VYFullBB, short *VYFullFF);
+// MaskFun_neon.cpp (aarch64): 8 / 16 bit, the same results as the C kernels
+template<typename pixel_t, int NPELL2>
+void FlowInterSimple_neon(uint8_t *pdst8, int dst_pitch, const uint8_t *prefB8, const uint8_t *prefF8, int ref_pitch,
+  short *VXFullB, short *VXFullF, short *VYFullB, short *VYFullF, uint8_t *MaskB, uint8_t *MaskF,
+  int VPitch, int width, int height, int time256);
+template<typename pixel_t, int NPELL2>
+void FlowInter_neon(uint8_t *pdst8, int dst_pitch, const uint8_t *prefB8, const uint8_t *prefF8, int ref_pitch,
+  short *VXFullB, short *VXFullF, short *VYFullB, short *VYFullF, uint8_t *MaskB, uint8_t *MaskF,
+  int VPitch, int width, int height, int time256);
+template<typename pixel_t, int NPELL2>
+void FlowInterExtra_neon(uint8_t *pdst8, int dst_pitch, const uint8_t *prefB8, const uint8_t *prefF8, int ref_pitch,
+  short *VXFullB, short *VXFullF, short *VYFullB, short *VYFullF, uint8_t *MaskB, uint8_t *MaskF,
+  int VPitch, int width, int height, int time256,
+  short *VXFullBB, short *VXFullFF, short *VYFullBB, short *VYFullFF);
+template<typename pixel_t, int NPELL2>
+void FlowFetch_neon(uint8_t *pdst8, int dst_pitch, const uint8_t *pref8, int ref_pitch,
+  const short *VXFull, int VXPitch, const short *VYFull, int VYPitch, int width, int height, int time256);
 // MFlow fetch mode (MVFlow::Fetch_NPel), 8 / 16 bit, the same results as the C:
 // pdst[x] = pref[vy * pitch + vx + (x << pel)], vx = (VX * t + 128) >> 8. MaskFun_avx2.cpp, MaskFun_avx512b.cpp
 template<typename pixel_t, int NPELL2>

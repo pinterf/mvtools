@@ -223,6 +223,7 @@ void MVFlowBlur::FlowBlur(BYTE * pdst8, int dst_pitch, const BYTE *pref8, int re
     }
   }
 #endif
+  // aarch64: C (a NEON kernel gave no gain, see MaskFun_neon.cpp)
 
   // very slow, but precise motion blur
   for (int h = 0; h < height; h++)

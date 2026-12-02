@@ -102,6 +102,7 @@
     <ClCompile Include="info.cpp" />
     <ClCompile Include="Interpolation.cpp" />
     <ClCompile Include="MaskFun.cpp" />
+    <ClCompile Include="MaskFun_flow.cpp" />
     <ClCompile Include="MaskFun_avx2.cpp" />
     <ClCompile Include="MaskFun_avx512b.cpp" />
     <ClCompile Include="MVClip.cpp" />

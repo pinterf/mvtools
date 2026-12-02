@@ -131,6 +131,10 @@ MV_FORCEINLINE T Median3r(T a, T b, T c)
 // The flow blends of 8-16 bit pixels are computed in float, the formulas of the float pixels with this order of the
 // operations (the same in MaskFun_avx2.cpp, no fused multiply-add), the masks (8 bit at every bit depth) as m / 255,
 // the time as t / 256, then rounded once, half up: (int)(v + 0.5f).
+// No fused multiply-add on any platform: the files instantiating these kernels are compiled with
+// -ffp-contract=off (MaskFun_flow.cpp, MaskFun_neon.cpp; CMake) or switch contraction off with a pragma
+// (MaskFun_avx2.cpp, MaskFun_avx512b.cpp: x86, where Clang obeys it). MSVC does not contract (/fp:precise).
+// So the C, the x86 SIMD and the NEON kernels give the same results on x86 and aarch64.
 // Up to 2.7.49 integer with (... + 255) >> 8 for the scale-255 mask weights: 10-16 bit was scaled by 255/256.
 // An exact integer version (rounded divisions by 65280, 65025 and 510) was measured in 2.7.50: FlowInter rounded
 // twice there (8-9 % of the pixels 1 off), float rounds once and is as fast or faster in AVX2.
