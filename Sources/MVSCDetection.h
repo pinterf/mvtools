@@ -20,7 +20,7 @@ private:
    float sceneChangeValue_f;
    // the output clip's sample type (MVFilter's pixelsize / bits_per_pixel are the vector clip's)
    int clip_pixelsize;
-   bool clip_float; // 32 bit float: sceneChangeValue_f
+   bool clip_float; // 32 bit float or 16 bit float (half): sceneChangeValue_f
 
 public:
   MVSCDetection(::PClip _child, ::PClip vectors, float nSceneChangeValue, sad_t nSCD1, int nSCD2, bool isse, IScriptEnvironment* env);

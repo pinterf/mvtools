@@ -76,6 +76,10 @@ private:
   bool chroma;
   int maskclip_bits_per_pixel;
   int maskclip_pixelsize;
+  // 16 bit float (half) clip: the float code (maskclip_pixelsize 4) writes a float work frame (vi_work), rounded to
+  // half once; kind=5 reads the source widened
+  bool half_flag;
+  VideoInfo vi_work;
   int maskclip_nWidth;
   int maskclip_nHeight;
 

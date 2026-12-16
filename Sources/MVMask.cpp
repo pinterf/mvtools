@@ -77,6 +77,12 @@ MVMask::MVMask(
   // target format is independent from the vector clip's original format
   maskclip_bits_per_pixel = vi.BitsPerComponent();
   maskclip_pixelsize = vi.ComponentSize();
+  half_flag = vi.IsFloat16();
+  if (half_flag) {
+    maskclip_bits_per_pixel = 32;
+    maskclip_pixelsize = sizeof(float);
+    vi_work = ClipFnc::float_twin(vi);
+  }
 
   if (kind == 5 && !chroma)
     env->ThrowError("MMask: input clip cannot be greyscale for kind=5");
@@ -104,7 +110,7 @@ MVMask::MVMask(
     env->ThrowError("MMask: input clip width is too small");
   if (!edge_ext && maskclip_nHeight < nHeightB)
     env->ThrowError("MMask: input clip height is too small");
-  vi_ext = vi;
+  vi_ext = half_flag ? vi_work : vi;
   vi_ext.width = std::max(maskclip_nWidth, nWidthB);
   vi_ext.height = std::max(maskclip_nHeight, nHeightB);
 
@@ -218,6 +224,14 @@ PVideoFrame __stdcall MVMask::GetFrame(int n, IScriptEnvironment* env)
   if (needSrcFrame)
     src = child->GetFrame(n, env);
   PVideoFrame dst = has_at_least_v8 && needSrcFrame ? env->NewVideoFrameP(vi, &src) : env->NewVideoFrame(vi); // frame property support
+  // half: the source widened, the float work frame (with the frame properties), rounded at the end
+  PVideoFrame dstHalf;
+  if (half_flag) {
+    if (needSrcFrame)
+      src = ClipFnc::widen_half_frame(src, vi_work, env);
+    dstHalf = dst;
+    dst = has_at_least_v8 ? env->NewVideoFrameP(vi_work, &dstHalf) : env->NewVideoFrame(vi_work);
+  }
   // edge_ext: the mask is written onto a frame of the block grid size, cropped into dst at the end.
   // A reference, not a copy: a second PVideoFrame of dst would make it non-writable.
   PVideoFrame dstExt;
@@ -448,6 +462,11 @@ PVideoFrame __stdcall MVMask::GetFrame(int n, IScriptEnvironment* env)
     crop_frame_into(dst, dstExt, maskclip_nWidth, maskclip_nHeight, chroma ? 3 : 1, log_x, log_y, maskclip_pixelsize, env);
   }
 
+  if (half_flag) {
+    if (has_at_least_v8) env->copyFrameProps(dst, dstHalf);
+    ClipFnc::narrow_to_half(dstHalf, dst, vi);
+    dst = dstHalf;
+  }
   ClipFnc::copy_alpha_from(dst, child, n, vi, env);
   return dst;
 }

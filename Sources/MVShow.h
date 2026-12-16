@@ -68,6 +68,10 @@ private:
   // sample size and bit depth of the super clip: the copy and the drawing. MVFilter's pixelsize and
   // bits_per_pixel are the vector clip's (its SAD scale), the vectors may come from a clip of another bit depth.
   int pixelsize_super;
+  // 16 bit float (half) super: widened into a float work frame (vi_work), drawn by the float code, rounded to half
+  // once; vi_src_work: the float twin of the super clip
+  bool half_flag;
+  VideoInfo vi_work, vi_src_work;
   int bits_per_pixel_super;
 
 //	inline static double BDABS(double x)

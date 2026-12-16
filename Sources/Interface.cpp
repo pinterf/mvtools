@@ -84,7 +84,6 @@ static void refuse_half_clips(const AVSValue& args, const char* name, IScriptEnv
 
 AVSValue __cdecl Create_MVShow(AVSValue args, void* user_data, IScriptEnvironment* env)
 {
-  refuse_half_clips(args, "MShow", env);
   int sc = 1;
   int sil = 0;
   int tol = 20000;
@@ -139,7 +138,6 @@ AVSValue __cdecl Create_MVCompensate(AVSValue args, void* user_data, IScriptEnvi
 
 AVSValue __cdecl Create_MVSCDetection(AVSValue args, void* user_data, IScriptEnvironment* env)
 {
-  refuse_half_clips(args, "MSCDetection", env);
   const bool planar = false;
   return yuy2_wrapped(args[0].AsClip(), planar, env, [&](const PClip& source) -> PClip {
   return new MVSCDetection(
@@ -225,7 +223,6 @@ AVSValue __cdecl Create_MVAnalyse(AVSValue args, void* user_data, IScriptEnviron
 
 AVSValue __cdecl Create_MVMask(AVSValue args, void*, IScriptEnvironment* env)
 {
-  refuse_half_clips(args, "MMask", env);
   double ml = args[2].AsFloat(100);
   if (ml <= 0)
     env->ThrowError("MVMask: ML must be > 0.0");

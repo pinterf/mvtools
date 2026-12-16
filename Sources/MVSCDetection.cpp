@@ -23,6 +23,7 @@
 #include "ClipFnc.h"
 #include "CopyCode.h"
 #include "avs/minmax.h"
+#include "float16.h"
 #include <algorithm>
 #include <vector>
 
@@ -39,7 +40,7 @@ mvClip(vectors, nSCD1, nSCD2, env, 1, 0)
   // The mask is written in the output clip's format; the vectors may come from a clip of another bit depth.
   // Ysc: in the output clip's bit depth, 0..1 for float
   clip_pixelsize = vi.ComponentSize();
-  clip_float = clip_pixelsize == 4;
+  clip_float = vi.IsFloatSample(); // older cores: BitsPerComponent() == 32
   if (clip_float) {
     if (Ysc < 0) // default if not provided: -9999
       sceneChangeValue_f = 1.0f;
@@ -83,7 +84,7 @@ PVideoFrame __stdcall MVSCDetection::GetFrame(int n, IScriptEnvironment* env)
     else if (clip_pixelsize == 1)
       MemZoneSet(ptr, sceneChangeValue, rowsize, height, 0, 0, pitch);
     else if (clip_pixelsize == 2) {
-      const uint16_t v = (uint16_t)sceneChangeValue;
+      const uint16_t v = clip_float ? float_to_half(sceneChangeValue_f) : (uint16_t)sceneChangeValue;
       for (int y = 0; y < height; y++)
         std::fill_n(reinterpret_cast<uint16_t *>(ptr + y * pitch), rowsize / 2, v);
     }

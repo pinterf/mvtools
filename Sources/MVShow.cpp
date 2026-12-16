@@ -71,6 +71,12 @@ mvClip(vectors, nSCD1, nSCD2, env, 1, 0)
 
   pixelsize_super = vi.ComponentSize();
   bits_per_pixel_super = vi.BitsPerComponent();
+  half_flag = vi.IsFloat16();
+  if (half_flag) {
+    pixelsize_super = sizeof(float);
+    bits_per_pixel_super = 32;
+    vi_src_work = ClipFnc::float_twin(vi); // the super clip (vi still has its height here)
+  }
   nTolerance = nTolerance << (bits_per_pixel - 8); // scale sad tolerance to the SAD of the vectors
 
   // params.nWidth / nHeight: the real frame size, without the edgepad extension of the super planes
@@ -81,6 +87,7 @@ mvClip(vectors, nSCD1, nSCD2, env, 1, 0)
   vi.height = params.LayoutHeight() + nSuperVPad*2; // one level only (may be redesigned to show all levels with vectors at once)
   // multiple of the vertical chroma subsampling, like the super clip
   vi.height = (vi.height + yRatioUV - 1) / yRatioUV * yRatioUV;
+  vi_work = ClipFnc::float_twin(vi);
 
 }
 
@@ -92,6 +99,13 @@ PVideoFrame __stdcall MVShow::GetFrame(int n, IScriptEnvironment* env)
 {
   PVideoFrame	src = child->GetFrame(n, env);
   PVideoFrame	dst = has_at_least_v8 ? env->NewVideoFrameP(vi, &src) : env->NewVideoFrame(vi); // frame property support
+  // half: the super frame widened, the float work frame (with the frame properties), rounded at the end
+  PVideoFrame dstHalf;
+  if (half_flag) {
+    src = ClipFnc::widen_half_frame(src, vi_src_work, env);
+    dstHalf = dst;
+    dst = has_at_least_v8 ? env->NewVideoFrameP(vi_work, &dstHalf) : env->NewVideoFrame(vi_work);
+  }
 
    BYTE *pDst[3];
      const BYTE *pSrc[3];
@@ -141,7 +155,7 @@ PVideoFrame __stdcall MVShow::GetFrame(int n, IScriptEnvironment* env)
             nsc += 1;
     }
     snprintf(buf, sizeof(buf), "%d %d", int(mean / nBlkCount)*8/nBlkSizeX*8/nBlkSizeY, nsc*256/nBlkCount);
-    DrawString(dst, vi, 0, 0, buf);
+    DrawString(dst, half_flag ? vi_work : vi, 0, 0, buf);
   }
 
   if (number > 0 && number < mvClip.GetBlkCount()) {
@@ -150,7 +164,7 @@ PVideoFrame __stdcall MVShow::GetFrame(int n, IScriptEnvironment* env)
     int x = block.GetX();
     int y = block.GetY();
     snprintf(buf, sizeof(buf), "n=%d x=%d y=%d vx=%d vy=%d sad=%d", number, x, y, block.GetMV().x, block.GetMV().y, block.GetSAD());
-    DrawString(dst, vi, 0, 0, buf);
+    DrawString(dst, half_flag ? vi_work : vi, 0, 0, buf);
     // the block, clipped to the frame (the vector clip may come from a clip with other padding)
     const int x0 = std::max(nSuperHPad + x, 0);
     const int y0 = std::max(nSuperVPad + y, 0);
@@ -162,6 +176,11 @@ PVideoFrame __stdcall MVShow::GetFrame(int n, IScriptEnvironment* env)
       DrawBlock<uint16_t>(pDst[0], nDstPitches[0], x0, y0, x1, y1);
     else
       DrawBlock<float>(pDst[0], nDstPitches[0], x0, y0, x1, y1);
+  }
+  if (half_flag) {
+    if (has_at_least_v8) env->copyFrameProps(dst, dstHalf);
+    ClipFnc::narrow_to_half(dstHalf, dst, vi);
+    dst = dstHalf;
   }
   ClipFnc::fill_alpha_opaque(dst, vi); // the super clip has no meaningful alpha
   return dst;
