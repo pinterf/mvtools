@@ -347,12 +347,37 @@
     <p class="var">pel</p>
     <p>
         It is the accuracy of the motion estimation.
+        "Pel" is short for picture element, an older word for pixel, as in "full-pel", "half-pel" and
+        "quarter-pel" motion compensation of the video codecs. Here it is the divisor of the vector unit: the vectors
+        are in 1/<var>pel</var> pixel units, e.g. a vector component of 3 with <var>pel&nbsp;= 2</var> is 1.5 pixels.
         Value can only be 1, 2 or 4.
         1 means a precision to the pixel.
         2 means a precision to half a pixel,
         4 means a precision to quarter a pixel, produced by spatial interpolation
         (more accurate but slower and not always better due to big level scale step).
         Default is 2 since v1.4.10.
+    </p>
+    <p>
+        It works in two places:
+    </p>
+    <ul>
+        <li>The vectors. With <var>pel&nbsp;&gt; 1</var> the finest level of the super clip has
+            <var>pel</var>&nbsp;&times; <var>pel</var> planes: the original pixels and the sub-pixel shifted ones,
+            interpolated by <var>sharp</var> (or taken from <var>pelclip</var>). MAnalyse takes <var>pel</var> from
+            the super clip and, at the finest level, searches the sub-pixel positions too (<var>pelsearch</var> is the
+            radius there), so the vectors are in 1/<var>pel</var> pixel units.</li>
+        <li>The compensation. MCompensate, MDegrain1-6 / MDegrainN, the MFlow family and MBlockFps read the blocks
+            from the sub-pixel plane the vector points to (the MFlow family: from the finest frame built of these planes),
+            so a half pixel vector moves the picture by half a pixel, interpolated by the <var>sharp</var> of their
+            super clip. Their super clip must have the same <var>pel</var> as the super clip the vectors were made
+            from (else an error: "wrong source or super frame size", MFlow: "wrong super frame clip"); its <var>sharp</var> and its source may differ, e.g. vectors from a
+            prefiltered clip, the compensation from a super clip of the original.</li>
+    </ul>
+    <p>
+        The gain: more exact motion, fewer compensation errors, so better denoising, less shimmering and fewer block
+        artifacts, mostly on sharp, slowly moving detail. The cost: the finest level of the super frames is about
+        <var>pel</var>&nbsp;&times; <var>pel</var> times larger (memory, cache), MSuper and MAnalyse are slower.
+        On noisy or soft video <var>pel&nbsp;= 4</var> often gains little over 2.
     </p>
     <p class="var">levels</p>
     <p>
@@ -2455,7 +2480,8 @@ Planar2Interleaved() # convert back to normal interleave YUY2
         <li>
             Documentation: MCompensate <var>time</var> (was missing: the cases and the use), MFlow <var>tclip</var>
             marked as not implemented (ignored since 2.7.0.22). Overview table of the compensation and
-            interpolation filters (start of section III).
+            interpolation filters (start of section III). MSuper <var>pel</var>: the
+            meaning of the word, the vectors and the compensation, the matching super clips, gain and cost.
         </li>
         <li>
             Fix: MSCDetection with a clip of another bit depth than the vectors' source (e.g. float or 16 bit clip, 8
