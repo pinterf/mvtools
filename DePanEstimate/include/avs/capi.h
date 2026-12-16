@@ -74,6 +74,17 @@
 #    define AVSC_CC
 #endif
 
+// Variadic API functions (avs_sprintf): __stdcall cannot take a variable argument list, compilers use
+// __cdecl for them anyway (clang warns about the ignored __stdcall). AVSC_CC_VARARGS states this.
+// Wherever AVSC_CC is empty, so is AVSC_CC_VARARGS. Same ABI and export name as before.
+#if defined(AVS_WINDOWS) && \
+    !(defined(BUILDING_AVSCORE) && defined(GCC) && defined(X86_32)) && \
+    !(!defined(BUILDING_AVSCORE) && defined(AVSC_WIN32_GCC32))
+#  define AVSC_CC_VARARGS __cdecl
+#else
+#  define AVSC_CC_VARARGS
+#endif
+
 // On 64-bit Windows, there's only one calling convention,
 // so there is no difference between MSVC and GCC. On 32-bit,
 // this isn't true. The convention that GCC needs to use to
@@ -92,6 +103,27 @@
 
 #define AVSC_INLINE static __inline
 
+// Export of a plugin entry point (AvisynthPluginInit3, ...):
+//   extern "C" AVS_PLUGIN_EXPORT const char* __stdcall AvisynthPluginInit3(...)
+// Windows: __declspec(dllexport). POSIX: default symbol visibility, so the entry point stays
+// visible when the plugin is built with -fvisibility=hidden.
+// (Plain __declspec(dllexport) expands to nothing on POSIX, it still works for plugins built with default visibility.)
+#ifdef AVS_WINDOWS
+#  define AVS_PLUGIN_EXPORT __declspec(dllexport)
+#else
+#  define AVS_PLUGIN_EXPORT __attribute__((visibility("default")))
+#endif
+
+// The exception classes thrown across the core/plugin/host boundary (AvisynthError, IScriptEnvironment::NotFound).
+// POSIX: their type_info must be one exported object in every library: libc++abi (macOS, Linux clang with libc++)
+// matches a catch by type_info address, so a hidden copy in the core (built with -fvisibility=hidden) or in a plugin
+// never matches the host's catch. libstdc++ compares the names, MSVC too. Windows: nothing needed.
+#ifdef AVS_WINDOWS
+#  define AVS_EXCEPTION_EXPORT
+#else
+#  define AVS_EXCEPTION_EXPORT __attribute__((visibility("default")))
+#endif
+
 #ifdef BUILDING_AVSCORE
 #ifdef AVS_WINDOWS
 #  ifndef AVS_STATIC_LIB
@@ -100,12 +132,16 @@
 #    define AVSC_EXPORT
 #  endif
 #  define AVSC_API(ret, name) AVS_EXTERN_C AVSC_EXPORT ret AVSC_CC name
+#  define AVSC_API_VARARGS(ret, name) AVS_EXTERN_C AVSC_EXPORT ret AVSC_CC_VARARGS name
 #else
-#  define AVSC_EXPORT AVS_EXTERN_C
-#  define AVSC_API(ret, name) AVS_EXTERN_C ret AVSC_CC name
+// POSIX: the core is built with hidden default visibility (see avs_core/CMakeLists.txt),
+// only the C API and CreateScriptEnvironment/CreateScriptEnvironment2 are exported, like on Windows.
+#  define AVSC_EXPORT AVS_EXTERN_C __attribute__((visibility("default")))
+#  define AVSC_API(ret, name) AVS_EXTERN_C __attribute__((visibility("default"))) ret AVSC_CC name
+#  define AVSC_API_VARARGS(ret, name) AVS_EXTERN_C __attribute__((visibility("default"))) ret AVSC_CC_VARARGS name
 #endif
 #else
-#  define AVSC_EXPORT AVS_EXTERN_C __declspec(dllexport)
+#  define AVSC_EXPORT AVS_EXTERN_C AVS_PLUGIN_EXPORT // C plugin entry points: avisynth_c_plugin_init, ...
 #  ifndef AVS_STATIC_LIB
 #    define AVSC_IMPORT __declspec(dllimport)
 #  else
@@ -113,8 +149,10 @@
 #  endif
 #  ifndef AVSC_NO_DECLSPEC
 #    define AVSC_API(ret, name) AVS_EXTERN_C AVSC_IMPORT ret AVSC_CC name
+#    define AVSC_API_VARARGS(ret, name) AVS_EXTERN_C AVSC_IMPORT ret AVSC_CC_VARARGS name
 #  else
 #    define AVSC_API(ret, name) typedef ret (AVSC_CC *name##_func)
+#    define AVSC_API_VARARGS(ret, name) typedef ret (AVSC_CC_VARARGS *name##_func)
 #  endif
 #endif
 

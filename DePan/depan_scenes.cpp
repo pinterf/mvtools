@@ -140,8 +140,8 @@ DePanScenes::DePanScenes(PClip _child, int _plane, const char * _inputlog, IScri
 
 	if (!vi.IsYUV() && !vi.IsYUVA() && !vi.IsYUY2())
 		env->ThrowError("DePanScenes: input to filter must be in Y(A), YUV(A) or YUY2!");
-  if (vi.BitsPerComponent() == 32)
-    env->ThrowError("DePanScenes: 32 bit float input is not supported!");
+  if (vi.IsFloatSample()) // 32 bit float, and 16 bit float (half, AviSynth+ V15)
+    env->ThrowError("DePanScenes: float input (32 or 16 bit) is not supported!");
 
 	if (plane <1 || plane > 7)
 		env->ThrowError("DePanScenes: Plane parameter must be from 1 to 7!");

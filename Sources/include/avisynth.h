@@ -68,6 +68,14 @@
 // 20261019  V14 AVSValue::AsFunction exported (was internal): get the PFunction of an 'n' type value
 //               for Invoke3/Invoke3Try.
 //               C API V14 additions in parallel (see avisynth_c.h)
+// 20261109  V14.1 Frame properties: _Range is the stored key (ITU-T H.273: 0 limited, 1 full), _ColorRange is its
+//               older name with 0 and 1 swapped, an alias of the same key. No API change.
+// 20261203  V14.2 Scripts: a UTF-8 BOM at the start of a script (Import, Eval, also a host's Eval text) marks it
+//               as UTF-8: the BOM is skipped, and in such a script an optional [utf8]b parameter that the
+//               script did not pass gets true (core and plugin functions alike). No API change.
+// 20261206  V15 Float16 (half precision float) samples: CS_Sample_Bits_F16 (sample bits code 3), CS_xxxPH, CS_YH,
+//               CS_YAH constants. BitsPerComponent() is 16 and ComponentSize() is 2 for them, as for 16 bit integer:
+//               new VideoInfo::IsFloat16 (16 bit float) and IsFloatSample (32 or 16 bit float) tell the sample type.
 
 // http://avisynth.nl
 
@@ -104,8 +112,8 @@
 // graphical user interfaces.
 
 
-#ifndef __AVISYNTH_14_H__
-#define __AVISYNTH_14_H__
+#ifndef __AVISYNTH_15_H__
+#define __AVISYNTH_15_H__
 
 #include "avs/config.h"
 #include "avs/capi.h"
@@ -138,7 +146,7 @@ enum AvsVersion {
   AVISYNTH_CLASSIC_INTERFACE_VERSION_25 = 3,
   AVISYNTH_CLASSIC_INTERFACE_VERSION_26BETA = 5,
   AVISYNTH_CLASSIC_INTERFACE_VERSION = 6,
-  AVISYNTH_INTERFACE_VERSION = 14,
+  AVISYNTH_INTERFACE_VERSION = 15,
   AVISYNTHPLUS_INTERFACE_BUGFIX_VERSION = 0 // reset to zero whenever the normal interface version bumps
 };
 
@@ -211,7 +219,7 @@ enum AvsPlane {
   PLANAR_B_ALIGNED = PLANAR_B | PLANAR_ALIGNED,
 };
 
-class AvisynthError /* exception */ {
+class AVS_EXCEPTION_EXPORT AvisynthError /* exception */ {
 public:
   const char* const msg;
   AvisynthError(const char* _msg) : msg(_msg) {}
@@ -498,9 +506,13 @@ struct AVS_Linkage {
   // V14
   PFunction     (AVSValue::*AVSValue_AsFunction)() const;
 
+  // V15
+  bool          (VideoInfo::*IsFloat16)() const;
+  bool          (VideoInfo::*IsFloatSample)() const;
+
   /**********************************************************************/
   // Reserve pointer space for Avisynth+
-  void          (VideoInfo::* reserved2[64 - 36])();
+  void          (VideoInfo::* reserved2[64 - 38])();
   /**********************************************************************/
 
   // AviSynth Neo additions
@@ -675,7 +687,8 @@ struct VideoInfo {
               000 => 8
               001 => 16
               010 => 32 (float)
-              011,100 => reserved
+              011 => 16 (float, half precision), V15
+              100 => reserved
               101 => 10 bits
               110 => 12 bits
               111 => 14 bits
@@ -728,6 +741,7 @@ struct VideoInfo {
     CS_Sample_Bits_14    = 7 << CS_Shift_Sample_Bits,
     CS_Sample_Bits_16    = 1 << CS_Shift_Sample_Bits,
     CS_Sample_Bits_32    = 2 << CS_Shift_Sample_Bits,
+    CS_Sample_Bits_F16   = 3 << CS_Shift_Sample_Bits, // 16 bit float (half), V15
 
     CS_PLANAR_MASK       = CS_PLANAR | CS_INTERLEAVED | CS_YUV | CS_BGR | CS_YUVA
                            | CS_Sample_Bits_Mask | CS_Sub_Width_Mask | CS_Sub_Height_Mask,
@@ -907,7 +921,26 @@ struct VideoInfo {
     CS_YA16 = CS_GENERIC_YA | CS_Sample_Bits_16, // Y plus alpha 4:0:0 16bit samples
     CS_YAS  = CS_GENERIC_YA | CS_Sample_Bits_32, // Y plus alpha 4:0:0 32bit samples, float
 
-    CS_YS  = CS_Y32 // Y   4:0:0 32bit samples, float
+    CS_YS  = CS_Y32, // Y   4:0:0 32bit samples, float
+
+    // 16 bit float (half) samples, V15. BitsPerComponent() 16, ComponentSize() 2: check IsFloat16()
+    CS_YUV444PH   = CS_GENERIC_YUV444  | CS_Sample_Bits_F16, // YUV 4:4:4 16bit float samples
+    CS_YUV422PH   = CS_GENERIC_YUV422  | CS_Sample_Bits_F16, // YUV 4:2:2 16bit float samples
+    CS_YUV420PH   = CS_GENERIC_YUV420  | CS_Sample_Bits_F16, // YUV 4:2:0 16bit float samples
+    CS_YUV440PH   = CS_GENERIC_YUV440  | CS_Sample_Bits_F16, // YUV 4:4:0 16bit float samples
+    CS_YUV411PH   = CS_GENERIC_YUV411  | CS_Sample_Bits_F16, // YUV 4:1:1 16bit float samples
+    CS_YUV410PH   = CS_GENERIC_YUV410  | CS_Sample_Bits_F16, // YUV 4:1:0 16bit float samples
+    CS_YH         = CS_GENERIC_Y       | CS_Sample_Bits_F16, // Y   4:0:0 16bit float samples
+    CS_RGBPH      = CS_GENERIC_RGBP    | CS_Sample_Bits_F16, // Planar RGB 16bit float samples
+    CS_RGBAPH     = CS_GENERIC_RGBAP   | CS_Sample_Bits_F16, // Planar RGBA 16bit float samples
+    CS_YUVA444PH  = CS_GENERIC_YUVA444 | CS_Sample_Bits_F16, // YUVA 4:4:4 16bit float samples
+    CS_YUVA422PH  = CS_GENERIC_YUVA422 | CS_Sample_Bits_F16, // YUVA 4:2:2 16bit float samples
+    CS_YUVA420PH  = CS_GENERIC_YUVA420 | CS_Sample_Bits_F16, // YUVA 4:2:0 16bit float samples
+    CS_YUVA440PH  = CS_GENERIC_YUVA440 | CS_Sample_Bits_F16, // YUVA 4:4:0 16bit float samples
+    CS_YUVA411PH  = CS_GENERIC_YUVA411 | CS_Sample_Bits_F16, // YUVA 4:1:1 16bit float samples
+    CS_YUVA410PH  = CS_GENERIC_YUVA410 | CS_Sample_Bits_F16, // YUVA 4:1:0 16bit float samples
+    CS_YAH        = CS_GENERIC_YA      | CS_Sample_Bits_F16  // Y plus alpha 4:0:0 16bit float samples
+    // no packed RGB with 16 bit float samples
   };
 
   int pixel_type;                // changed to int as of 2.5
@@ -1083,6 +1116,11 @@ struct VideoInfo {
   bool IsYA() const AVS_BakedCode( return AVS_LinkCallOptDefault(IsYA, false) )
   bool Is410() const AVS_BakedCode( return AVS_LinkCallOptDefault(Is410, false) )
   bool Is411() const AVS_BakedCode( return AVS_LinkCallOpt(Is411, IsYV411) )
+
+  // v15: 16 bit float (half) samples. BitsPerComponent() is 16 for them, as for 16 bit integer.
+  bool IsFloat16() const AVS_BakedCode( return AVS_LinkCallOptDefault(IsFloat16, false) )
+  // v15: float samples, 32 or 16 bit. On an older core: BitsPerComponent() == 32
+  bool IsFloatSample() const AVS_BakedCode( return AVS_LinkCallOptDefault(IsFloatSample, BitsPerComponent() == 32) )
 
 }; // end struct VideoInfo
 
@@ -1505,7 +1543,9 @@ public:
 private:
 
   short type;  // 'a'rray, 'c'lip, 'b'ool, 'i'nt, 'f'loat, 's'tring, 'v'oid, fu'n'ction, 'l'ong, 'd'ouble
-  short array_size;
+               // 'A': an array of more than 32767 elements (IsArray, ArraySize, GetType: an array)
+  short array_size; // 'A' (large array): 32767, ArraySize() gives the true size
+  // sizeof(AVSValue): 16 on 64 bit (4 unused bytes before the union), 8 on 32 bit (no spare bytes)
   union {
     IClip* clip;
     bool boolean;
@@ -1563,6 +1603,28 @@ public:
   void            CONSTRUCTOR10(const AVSValue& v, bool no_deep_arrays);
   AVSValue(const AVSValue& v, bool no_deep_arrays);
   void            Assign2(const AVSValue* src, bool init, bool no_deep_arrays);
+
+  // Script engine in-place array editing (core only, no layout change). Valid on a value the caller owns
+  // exclusively: arrays are deep-copied on every copy, so a variable's stored array has no other owner.
+  void            SwapContent(AVSValue& other); // raw swap of the two values: nothing copied, released or freed
+  AVSValue*       ArrayDataMutable(); // the elements of an array, nullptr if not an array
+  void            ArrayReplaceStorage(AVSValue* new_array, int new_size); // frees the old element storage (with its elements)
+
+  // Array element storage (core only). Up to 32767 elements: type 'a', array_size is the size, as plugins and
+  // the inline C API helpers read it. More: type 'A' (a reader testing type == 'a' sees no array), array_size
+  // 32767, the size in a header element in front of the elements (in storage the core allocated: only 'A' values
+  // are read there). IsArray, ArraySize, GetType and operator[] handle both. Element storage that an owned array
+  // takes over (SetArrayStorage, ArrayReplaceStorage) must come from ArrayStorageNew.
+  static constexpr int ArrayMaxSize = 0x7FFFFFFE; // the size is an int, and one more must not overflow
+  static AVSValue* ArrayStorageNew(int size);
+  static void      ArrayStorageDelete(const AVSValue* elements, bool large); // large: the array had type 'A'
+  void             SetArrayStorage(AVSValue* elements, int size); // this becomes the array: type, size, pointer
+
+  // Core only moves (no layout change: plugins and the C API copy through AVS_Linkage as before).
+  // The source is left void. noexcept: std::vector<AVSValue> moves its elements when it grows.
+  AVSValue(AVSValue&& other) noexcept;
+  AVSValue&       operator=(AVSValue&& other) noexcept;
+  static AVSValue ArrayFromMoved(AVSValue* src, int size); // an array taking over src[0..size-1] (left void)
 
 #endif
 }; // end class AVSValue
@@ -1689,7 +1751,7 @@ public:
   virtual void ThrowError(const char* fmt, ...) = 0;
 #endif
 
-  class NotFound /*exception*/ {};  // thrown by Invoke and GetVar
+  class AVS_EXCEPTION_EXPORT NotFound /*exception*/ {};  // thrown by Invoke and GetVar
 
   typedef AVSValue (__cdecl *ApplyFunc)(AVSValue args, void* user_data, IScriptEnvironment* env);
 
@@ -1903,234 +1965,9 @@ public:
 }; // end class IScriptEnvironment2
 
 
-// To allow Avisynth+ add functions to IScriptEnvironment2,
-// Neo defines another new interface, INeoEnv.
-// INeoEnv and the legacy interfaces (IScriptEnvironment/IScriptEnvironment2)
-// share the same ScriptEnvironment instance. The function with the same signature
-// is exactly identical and there is no limitation to switch interfaces.
-// You can use any interface you like.
-// Note to plugin authors : The interface is not stable, see comments in IScriptEnvironment2
-
-// The order of functions are arbitrary, no need to keep the VMT table compatibility and match 
-// with the strict IScriptEnvironment order.
-class INeoEnv {
-public:
-  virtual ~INeoEnv() {}
-
-  typedef IScriptEnvironment::NotFound NotFound;
-  typedef IScriptEnvironment::ApplyFunc ApplyFunc;
-  typedef IScriptEnvironment::ShutdownFunc ShutdownFunc;
-
-  virtual void __stdcall DeleteScriptEnvironment() = 0;
-
-  virtual const AVS_Linkage* __stdcall GetAVSLinkage() = 0;
-
-  // Get legacy interface (Avisynth+)
-  virtual IScriptEnvironment2* __stdcall GetEnv2() = 0;
-  // Get compatibility interface for AVS CPP 2.5 plugins
-  virtual IScriptEnvironment_Avs25* __stdcall GetEnv25() = 0;
-  // Get compatibility interface for older AVS C plugins
-  virtual IScriptEnvironment_AvsPreV11C* __stdcall GetEnvPreV11C() = 0;
-
-  // Generic system to ask for various properties
-  virtual size_t  __stdcall GetEnvProperty(AvsEnvProperty prop) = 0;
-  virtual int __stdcall GetCPUFlags() = 0;
-
-  // Plugin functions
-  virtual bool __stdcall LoadPlugin(const char* filePath, bool throwOnError, AVSValue *result) = 0;
-  virtual void __stdcall AddAutoloadDir(const char* dirPath, bool toFront) = 0;
-  virtual void __stdcall ClearAutoloadDirs() = 0;
-  virtual char* __stdcall ListAutoloadDirs() = 0;
-  virtual void __stdcall AutoloadPlugins() = 0;
-
-  virtual void __stdcall AddFunction(
-    const char* name, const char* params, ApplyFunc apply, void* user_data) = 0;
-  virtual void __stdcall AddFunction(
-    const char* name, const char* params, ApplyFunc apply, void* user_data, const char *exportVar) = 0;
-  virtual bool __stdcall FunctionExists(const char* name) = 0;
-  virtual bool __stdcall InternalFunctionExists(const char* name) = 0;
-
-  // Invoke function. Throws NotFound exception when the specified function does not exist.
-  virtual AVSValue __stdcall Invoke(
-    const char* name, const AVSValue args, const char* const* arg_names = 0) = 0;
-  virtual AVSValue __stdcall Invoke2(
-    const AVSValue& implicit_last, const char* name, const AVSValue args, const char* const* arg_names = 0) = 0;
-  virtual AVSValue __stdcall Invoke3(
-    const AVSValue& implicit_last,
-    const PFunction& func, const AVSValue args, const char* const* arg_names = 0) = 0;
-
-  // These versions of Invoke will return false instead of throwing NotFound().
-  virtual bool __stdcall InvokeTry(
-    AVSValue* result, const char* name, const AVSValue& args, const char* const* arg_names = 0) = 0;
-  virtual bool __stdcall Invoke2Try(
-    AVSValue* result, const AVSValue& implicit_last,
-    const char* name, const AVSValue args, const char* const* arg_names = 0) = 0;
-  virtual bool __stdcall Invoke3Try(
-    AVSValue* result, const AVSValue& implicit_last,
-    const PFunction& func, const AVSValue args, const char* const* arg_names = 0) = 0;
-
-  // V9
-  virtual bool __stdcall MakePropertyWritable(PVideoFrame* pvf) = 0;
-
-  // Throws exception when the requested variable is not found.
-  virtual AVSValue __stdcall GetVar(const char* name) = 0;
-
-  // noThrow version of GetVar
-  virtual AVSValue __stdcall GetVarDef(const char* name, const AVSValue& def = AVSValue()) = 0;
-
-  // Returns TRUE and the requested variable. If the method fails, returns FALSE and does not touch 'val'.
-  virtual bool  __stdcall GetVarTry(const char* name, AVSValue* val) const = 0;
-
-  // Return the value of the requested variable.
-  // If the variable was not found or had the wrong type,
-  // return the supplied default value.
-  virtual bool __stdcall GetVarBool(const char* name, bool def) const = 0;
-  virtual int  __stdcall GetVarInt(const char* name, int def) const = 0;
-  virtual double  __stdcall GetVarDouble(const char* name, double def) const = 0;
-  virtual const char* __stdcall GetVarString(const char* name, const char* def) const = 0;
-  virtual int64_t __stdcall GetVarLong(const char* name, int64_t def) const = 0;
-
-  virtual bool __stdcall SetVar(const char* name, const AVSValue& val) = 0;
-  virtual bool __stdcall SetGlobalVar(const char* name, const AVSValue& val) = 0;
-
-  // Switch local variables
-  virtual void __stdcall PushContext(int level = 0) = 0;
-  virtual void __stdcall PopContext() = 0;
-
-  // Global variable frame support
-  virtual void __stdcall PushContextGlobal() = 0;
-  virtual void __stdcall PopContextGlobal() = 0;
-
-  // Allocate new video frame
-  // in PNeoEnv: align parameter is no longer supported
-  virtual PVideoFrame __stdcall NewVideoFrame(const VideoInfo& vi) = 0; // current device is used
-  virtual PVideoFrame __stdcall NewVideoFrame(const VideoInfo& vi, const PDevice& device) = 0;
-  // as above but with property sources
-  virtual PVideoFrame __stdcall NewVideoFrame(const VideoInfo& vi, const PVideoFrame *prop_src) = 0; // current device is used + frame property source
-  virtual PVideoFrame __stdcall NewVideoFrame(const VideoInfo& vi, const PDevice& device, const PVideoFrame* prop_src) = 0; // current device is used + frame property source
-
-  // Frame related operations
-  virtual bool __stdcall MakeWritable(PVideoFrame* pvf) = 0;
-  virtual void __stdcall BitBlt(BYTE* dstp, int dst_pitch, const BYTE* srcp, int src_pitch, int row_size, int height) = 0;
-
-  virtual PVideoFrame __stdcall Subframe(PVideoFrame src, int rel_offset, int new_pitch, int new_row_size, int new_height) = 0;
-  virtual PVideoFrame __stdcall SubframePlanar(PVideoFrame src, int rel_offset, int new_pitch, int new_row_size,
-    int new_height, int rel_offsetU, int rel_offsetV, int new_pitchUV) = 0;
-  virtual PVideoFrame __stdcall SubframePlanarA(PVideoFrame src, int rel_offset, int new_pitch, int new_row_size,
-    int new_height, int rel_offsetU, int rel_offsetV, int new_pitchUV, int rel_offsetA) = 0;
-
-  // frame properties support
-  virtual void __stdcall copyFrameProps(const PVideoFrame& src, PVideoFrame& dst) = 0;
-  virtual const AVSMap* __stdcall getFramePropsRO(const PVideoFrame& frame) = 0;
-  virtual AVSMap* __stdcall getFramePropsRW(PVideoFrame& frame) = 0;
-
-  virtual int __stdcall propNumKeys(const AVSMap* map) = 0;
-  virtual const char* __stdcall propGetKey(const AVSMap* map, int index) = 0;
-  virtual int __stdcall propNumElements(const AVSMap* map, const char* key) = 0;
-  virtual char __stdcall propGetType(const AVSMap* map, const char* key) = 0;
-
-  virtual int64_t __stdcall propGetInt(const AVSMap* map, const char* key, int index, int* error) = 0;
-  virtual double __stdcall propGetFloat(const AVSMap* map, const char* key, int index, int* error) = 0;
-  virtual const char* __stdcall propGetData(const AVSMap* map, const char* key, int index, int* error) = 0;
-  virtual int __stdcall propGetDataSize(const AVSMap* map, const char* key, int index, int* error) = 0;
-  virtual PClip __stdcall propGetClip(const AVSMap* map, const char* key, int index, int* error) = 0;
-  virtual const PVideoFrame __stdcall propGetFrame(const AVSMap* map, const char* key, int index, int* error) = 0;
-
-  virtual int __stdcall propDeleteKey(AVSMap* map, const char* key) = 0;
-
-  virtual int __stdcall propSetInt(AVSMap* map, const char* key, int64_t i, int append) = 0;
-  virtual int __stdcall propSetFloat(AVSMap* map, const char* key, double d, int append) = 0;
-  virtual int __stdcall propSetData(AVSMap* map, const char* key, const char* d, int length, int append) = 0;
-  virtual int __stdcall propSetClip(AVSMap* map, const char* key, PClip& clip, int append) = 0;
-  virtual int __stdcall propSetFrame(AVSMap* map, const char* key, const PVideoFrame& frame, int append) = 0;
-
-  virtual const int64_t *__stdcall propGetIntArray(const AVSMap* map, const char* key, int* error) = 0;
-  virtual const double *__stdcall propGetFloatArray(const AVSMap* map, const char* key, int* error) = 0;
-  virtual int __stdcall propSetIntArray(AVSMap* map, const char* key, const int64_t* i, int size) = 0;
-  virtual int __stdcall propSetFloatArray(AVSMap* map, const char* key, const double* d, int size) = 0;
-
-  virtual int __stdcall propGetIntSaturated(const AVSMap* map, const char* key, int index, int* error) = 0;
-  virtual float __stdcall propGetFloatSaturated(const AVSMap* map, const char* key, int index, int* error) = 0;
-  virtual int __stdcall propGetDataTypeHint(const AVSMap* map, const char* key, int index, int* error) = 0; /* returns AVSPropDataTypeHint */
-  virtual int __stdcall propSetDataH(AVSMap* map, const char* key, const char* d, int length, int type, int append) = 0;
-
-  virtual AVSMap* __stdcall createMap() = 0;
-  virtual void __stdcall freeMap(AVSMap* map) = 0;
-  virtual void __stdcall clearMap(AVSMap* map) = 0;
-
-  // Support functions
-  virtual void* __stdcall Allocate(size_t nBytes, size_t alignment, AvsAllocType type) = 0;
-  virtual void __stdcall Free(void* ptr) = 0;
-
-  virtual bool __stdcall AcquireGlobalLock(const char* name) = 0;
-  virtual void __stdcall ReleaseGlobalLock(const char* name) = 0;
-
-  virtual char* __stdcall SaveString(const char* s, int length = -1) = 0;
-  virtual char* __stdcall SaveString(const char* s, int length, bool escape) = 0;
-  virtual char* Sprintf(const char* fmt, ...) = 0;
-  virtual char* __stdcall VSprintf(const char* fmt, va_list val) = 0;
-
-  __declspec(noreturn) virtual void ThrowError(const char* fmt, ...) = 0;
-
-  virtual void __stdcall ApplyMessage(PVideoFrame* frame, const VideoInfo& vi, const char* message, int size,
-    int textcolor, int halocolor, int bgcolor) = 0;
-  // V12
-  virtual void __stdcall ApplyMessageEx(PVideoFrame* frame, const VideoInfo& vi, const char* message, int size,
-    int textcolor, int halocolor, int bgcolor, bool utf8) = 0;
-
-  // Setting
-  virtual int __stdcall SetMemoryMax(int mem) = 0;
-  virtual int __stdcall SetMemoryMax(AvsDeviceType type, int index, int mem) = 0;
-
-  virtual bool __stdcall PlanarChromaAlignment(IScriptEnvironment::PlanarChromaAlignmentMode key) = 0;
-  virtual int __stdcall SetWorkingDir(const char * newdir) = 0;
-  virtual void* __stdcall ManageCache(int key, void* data) = 0;
-
-  virtual void __stdcall AtExit(ShutdownFunc function, void* user_data) = 0;
-  virtual void __stdcall CheckVersion(int version = AVISYNTH_INTERFACE_VERSION) = 0;
-
-  // Threading
-  virtual void __stdcall SetFilterMTMode(const char* filter, MtMode mode, bool force) = 0;
-  virtual IJobCompletion* __stdcall NewCompletion(size_t capacity) = 0;
-  virtual void __stdcall ParallelJob(ThreadWorkerFuncPtr jobFunc, void* jobData, IJobCompletion* completion) = 0;
-
-  // CUDA Support
-  virtual PDevice __stdcall GetDevice(AvsDeviceType dev_type, int dev_index) const = 0;
-  virtual PDevice __stdcall GetDevice() const = 0; // get current device
-  virtual AvsDeviceType __stdcall GetDeviceType() const = 0;
-  virtual int __stdcall GetDeviceId() const  = 0;
-  virtual int __stdcall GetDeviceIndex() const  = 0;
-  virtual void* __stdcall GetDeviceStream() const = 0;
-  virtual void __stdcall DeviceAddCallback(void(*cb)(void*), void* user_data) = 0;
-
-  virtual PVideoFrame __stdcall GetFrame(PClip c, int n, const PDevice& device) = 0;
-
-};
-
-// support interface conversion
-struct PNeoEnv {
-  INeoEnv* p;
-  PNeoEnv() : p() { }
-  PNeoEnv(IScriptEnvironment* env)
-#if defined(BUILDING_AVSCORE) || defined(AVS_STATIC_LIB)
-    ;
-#else
-  : p(AVS_LinkIsMissing(GetNeoEnv) ? 0 : AVS_linkage->GetNeoEnv(env)) { }
-#endif
-
-  int operator!() const { return !p; }
-  operator void*() const { return p; }
-  INeoEnv* operator->() const { return p; }
-#ifdef BUILDING_AVSCORE
-  inline operator IScriptEnvironment2*();
-  inline operator IScriptEnvironment_Avs25* ();
-  inline operator IScriptEnvironment_AvsPreV11C* ();
-#else
-  operator IScriptEnvironment2*() { return p->GetEnv2(); }
-  operator IScriptEnvironment_Avs25* () { return p->GetEnv25(); }
-  operator IScriptEnvironment_AvsPreV11C* () { return p->GetEnvPreV11C(); }
-#endif
-};
+// INeoEnv and PNeoEnv (the Avisynth Neo interface, used by the unofficial CUDA plugins) moved into the core
+// (core/NeoEnvironment.h), they are not part of the plugin API. The forward declaration above and the
+// GetNeoEnv slot of AVS_Linkage stay here (the linkage layout).
 
 
 // avisynth.dll exports this; it's a way to use it as a library, without
@@ -2160,4 +1997,4 @@ AVSC_API(IScriptEnvironment2*, CreateScriptEnvironment2)(int version = AVISYNTH_
 
 #pragma pack(pop)
 
-#endif //__AVISYNTH_14_H__
+#endif //__AVISYNTH_15_H__

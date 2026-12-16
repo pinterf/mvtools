@@ -164,8 +164,8 @@ DePanEstimate_fftw::DePanEstimate_fftw(PClip _child, int _range, float _trust, i
 
   if (!vi.IsYUY2() && !vi.IsYUV() && !vi.IsYUVA())
     env->ThrowError("DePanEstimate: input must be Y(A), YUV(A) or YUY2!");
-  if (vi.BitsPerComponent() == 32)
-    env->ThrowError("DePanEstimate: 32 bit float input is not supported!");
+  if (vi.IsFloatSample()) // 32 bit float, and 16 bit float (half, AviSynth+ V15)
+    env->ThrowError("DePanEstimate: float input (32 or 16 bit) is not supported!");
   // if (!vi.IsYV12() && !vi.IsYUY2())	env->ThrowError("DePanEstimate: input to filter must be in YV12 or YUY2!");
 
   pixelsize = vi.ComponentSize();

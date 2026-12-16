@@ -269,8 +269,8 @@ DePanStabilize::DePanStabilize(PClip _child, PClip _DePanData, float _cutoff,
 
   if (!vi.IsYUY2() && !vi.IsYUV() && !vi.IsYUVA() && !vi.IsPlanarRGB() && !vi.IsPlanarRGBA())
     env->ThrowError("DePanStabilize: input must be Y(A), YUY2 or planar YUV(A)/RGB(A)!");
-  if (vi.BitsPerComponent() == 32)
-    env->ThrowError("DePanStabilize: 32 bit float input is not supported!");
+  if (vi.IsFloatSample()) // 32 bit float, and 16 bit float (half, AviSynth+ V15)
+    env->ThrowError("DePanStabilize: float input (32 or 16 bit) is not supported!");
 
   if (method < -1 || method > 2)
     env->ThrowError("DePanStabilize: wrong method");//v1.13

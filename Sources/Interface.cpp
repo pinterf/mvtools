@@ -72,8 +72,19 @@ static AVSValue yuy2_wrapped(const PClip& source, bool planar, IScriptEnvironmen
   return result;
 }
 
+// 16 bit float (half, AviSynth+ V15) clips: BitsPerComponent() 16 and ComponentSize() 2 as 16 bit integer, the filters
+// would process them as 16 bit integer. Refused until they have half code (FLOAT16_PLAN.md). Every clip argument is
+// checked: source, super, pelclip, mask and tclip / cclip; vector clips are never half.
+static void refuse_half_clips(const AVSValue& args, const char* name, IScriptEnvironment* env)
+{
+  for (int i = 0; i < args.ArraySize(); i++)
+    if (args[i].IsClip() && args[i].AsClip()->GetVideoInfo().IsFloat16())
+      env->ThrowError("%s: 16 bit float (half) clips are not supported", name);
+}
+
 AVSValue __cdecl Create_MVShow(AVSValue args, void* user_data, IScriptEnvironment* env)
 {
+  refuse_half_clips(args, "MShow", env);
   int sc = 1;
   int sil = 0;
   int tol = 20000;
@@ -101,6 +112,7 @@ AVSValue __cdecl Create_MVShow(AVSValue args, void* user_data, IScriptEnvironmen
 
 AVSValue __cdecl Create_MVCompensate(AVSValue args, void* user_data, IScriptEnvironment* env)
 {
+  refuse_half_clips(args, "MCompensate", env);
   const sad_t thsad = args[5].AsInt(10000);   // thSAD
 
   const bool planar = args[11].AsBool(false);
@@ -128,6 +140,7 @@ AVSValue __cdecl Create_MVCompensate(AVSValue args, void* user_data, IScriptEnvi
 
 AVSValue __cdecl Create_MVSCDetection(AVSValue args, void* user_data, IScriptEnvironment* env)
 {
+  refuse_half_clips(args, "MSCDetection", env);
   const bool planar = false;
   return yuy2_wrapped(args[0].AsClip(), planar, env, [&](const PClip& source) -> PClip {
   return new MVSCDetection(
@@ -143,6 +156,7 @@ AVSValue __cdecl Create_MVSCDetection(AVSValue args, void* user_data, IScriptEnv
 
 AVSValue __cdecl Create_MVAnalyse(AVSValue args, void* user_data, IScriptEnvironment* env)
 {
+  refuse_half_clips(args, "MAnalyse", env);
   int blksize = args[1].AsInt(8);       // block size horizontal
   int blksizeV = args[2].AsInt(blksize); // block size vertical
 
@@ -212,6 +226,7 @@ AVSValue __cdecl Create_MVAnalyse(AVSValue args, void* user_data, IScriptEnviron
 
 AVSValue __cdecl Create_MVMask(AVSValue args, void*, IScriptEnvironment* env)
 {
+  refuse_half_clips(args, "MMask", env);
   double ml = args[2].AsFloat(100);
   if (ml <= 0)
     env->ThrowError("MVMask: ML must be > 0.0");
@@ -236,6 +251,7 @@ AVSValue __cdecl Create_MVMask(AVSValue args, void*, IScriptEnvironment* env)
 
 AVSValue __cdecl Create_MVDepan(AVSValue args, void*, IScriptEnvironment* env) // Added by Fizick
 {
+  refuse_half_clips(args, "MDepan", env);
   return new MVDepan(
     args[0].AsClip(),
     args[1].AsClip(),
@@ -260,6 +276,7 @@ AVSValue __cdecl Create_MVDepan(AVSValue args, void*, IScriptEnvironment* env) /
 
 AVSValue __cdecl Create_MVFlow(AVSValue args, void*, IScriptEnvironment* env)
 {
+  refuse_half_clips(args, "MFlow", env);
   double time = args[3].AsFloat(100.0);
   if (time < 0 || time>100)
   {
@@ -285,6 +302,7 @@ AVSValue __cdecl Create_MVFlow(AVSValue args, void*, IScriptEnvironment* env)
 
 AVSValue __cdecl Create_MVFlowInter(AVSValue args, void*, IScriptEnvironment* env)
 {
+  refuse_half_clips(args, "MFlowInter", env);
   double time = args[4].AsFloat(50.0);
   if (time < 0 || time>100)
   {
@@ -314,6 +332,7 @@ AVSValue __cdecl Create_MVFlowInter(AVSValue args, void*, IScriptEnvironment* en
 
 AVSValue __cdecl Create_MVFlowFps(AVSValue args, void*, IScriptEnvironment* env)
 {
+  refuse_half_clips(args, "MFlowFps", env);
   double ml = args[7].AsFloat(100);
   if (ml <= 0)
   {
@@ -341,6 +360,7 @@ AVSValue __cdecl Create_MVFlowFps(AVSValue args, void*, IScriptEnvironment* env)
 
 AVSValue __cdecl Create_MVFlowBlur(AVSValue args, void*, IScriptEnvironment* env)
 {
+  refuse_half_clips(args, "MFlowBlur", env);
   double time = args[4].AsFloat(50.0);
   if (time < 0 || time>200)
   {
@@ -382,6 +402,8 @@ static void check_out16_host(bool out16, const char* name, IScriptEnvironment* e
 AVSValue __cdecl Create_MVDegrainX(AVSValue args, void* user_data, IScriptEnvironment* env)
 {
   int level = (int)(intptr_t)user_data;
+  const char* const degrain_names[7] = { "", "MDegrain1", "MDegrain2", "MDegrain3", "MDegrain4", "MDegrain5", "MDegrain6" };
+  refuse_half_clips(args, degrain_names[level], env);
 
   int plane_param_index = 6; // base: MDegrain1
   int thsad_param_index = 4;
@@ -466,6 +488,7 @@ AVSValue __cdecl Create_MVDegrainX(AVSValue args, void* user_data, IScriptEnviro
 
 AVSValue __cdecl Create_MDegrainN(AVSValue args, void*, IScriptEnvironment* env)
 {
+  refuse_half_clips(args, "MDegrainN", env);
   int plane = args[6].AsInt(4);
   int YUVplanes;
 
@@ -571,6 +594,7 @@ AVSValue __cdecl Create_MDegrainN(AVSValue args, void*, IScriptEnvironment* env)
 
 AVSValue __cdecl Create_MVRecalculate(AVSValue args, void*, IScriptEnvironment* env)
 {
+  refuse_half_clips(args, "MRecalculate", env);
   int blksize = args[4].AsInt(8);       // block size horizontal
   int blksizeV = args[5].AsInt(blksize); // block size vertical
 
@@ -619,6 +643,7 @@ AVSValue __cdecl Create_MVRecalculate(AVSValue args, void*, IScriptEnvironment* 
 
 AVSValue __cdecl Create_MVBlockFps(AVSValue args, void*, IScriptEnvironment* env)
 {
+  refuse_half_clips(args, "MBlockFps", env);
   const bool planar = args[12].AsBool(false);
   return yuy2_wrapped(args[0].AsClip(), planar, env, [&](const PClip& source) -> PClip {
   return new MVBlockFps(
@@ -641,6 +666,7 @@ AVSValue __cdecl Create_MVBlockFps(AVSValue args, void*, IScriptEnvironment* env
 
 AVSValue __cdecl Create_MVSuper(AVSValue args, void*, IScriptEnvironment* env)
 {
+  refuse_half_clips(args, "MSuper", env);
   // YUY2: the super clip is made from YV16 (Yuy2Planar.h) and stays YV16, flagged for MShow
   const bool planar = args[10].AsBool(false);
   return new MVSuper(
@@ -664,6 +690,7 @@ AVSValue __cdecl Create_MVSuper(AVSValue args, void*, IScriptEnvironment* env)
 
 AVSValue __cdecl Create_MVFinest(AVSValue args, void*, IScriptEnvironment* env)
 {
+  refuse_half_clips(args, "MFinest", env);
   return new MVFinest(
     args[0].AsClip(),    // super
     args[1].AsInt(true), // isse2

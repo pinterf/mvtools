@@ -234,8 +234,8 @@ DePan::DePan(PClip _child, PClip _DePanData, float _offset, int _subpixel, float
 
   if (!vi.IsYUY2() && !vi.IsYUV() && !vi.IsYUVA())
     env->ThrowError("DePan: input must be Y(A), YUV(A) planar or YUY2!"); // PF: all planar, inlcuding native 16 bits
-  if (vi.BitsPerComponent() == 32)
-    env->ThrowError("DePan: 32 bit float input is not supported!");
+  if (vi.IsFloatSample()) // 32 bit float, and 16 bit float (half, AviSynth+ V15)
+    env->ThrowError("DePan: float input (32 or 16 bit) is not supported!");
 
   motionx = new float[vi.num_frames];
   motiony = new float[vi.num_frames];
@@ -1031,8 +1031,8 @@ DePanInterleave::DePanInterleave(PClip _child, PClip _DePanData, int _prev, int 
 
   if (!vi.IsYUY2() && !vi.IsYUV() && !vi.IsYUVA())
     env->ThrowError("DePanInterleave: input must be Y(A), YUV(A) planar or YUY2 !"); //v1.6
-  if (vi.BitsPerComponent() == 32)
-    env->ThrowError("DePanInterleave: 32 bit float input is not supported!");
+  if (vi.IsFloatSample()) // 32 bit float, and 16 bit float (half, AviSynth+ V15)
+    env->ThrowError("DePanInterleave: float input (32 or 16 bit) is not supported!");
 
   if (!*inputlog) { // with inputlog the motion data clip is not used
     if (!DePanData)

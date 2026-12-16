@@ -1,5 +1,8 @@
 Change log
 - 2.7.50 (20261126)
+  - 16 bit float (half, AviSynth+ interface V15) clips are refused with an error by every filter. They report
+    16 bits and 2 bytes per sample, as 16 bit integer, and were processed as such: wrong output, no error.
+    avisynth.h updated to V15.
   - Fix (#72): MDegrain1-6, MDegrainN lsb=true failed on classic AviSynth 2.6 (and AviSynth+ before the high bit
     depth formats) with "invalid pixel_type" at the first frame. Since 2.7.48: lsb=true uses the out16=true path,
     whose 16 bit frames these hosts do not know. There the 16 bit result is held in an 8 bit frame of double width.

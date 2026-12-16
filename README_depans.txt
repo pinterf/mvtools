@@ -20,6 +20,11 @@ http://avisynth.org.ru/depan/depan.html
 
 Change log (modifications by pinterf: https://github.com/pinterf/):
 
+- (20261216)
+  Depan, DepanEstimate
+  - 16 bit float (half, AviSynth+ interface V15) input is rejected with an error, as 32 bit float. It reports
+    16 bits, as 16 bit integer, and was processed as such. avisynth.h updated to V15.
+
 - (20261029)
   Depan 2.16
   - Support Y with alpha (YA) and YUVA, all subsamplings incl. 4:1:0, 4:1:1, 4:4:0.
