@@ -23,6 +23,7 @@
 #include "ClipFnc.h"
 #include "CopyCode.h"
 #include "avs/minmax.h"
+#include <algorithm>
 #include <vector>
 
 
@@ -35,17 +36,22 @@ mvClip(vectors, nSCD1, nSCD2, env, 1, 0)
   try { env->CheckVersion(8); }
   catch (const AvisynthError&) { has_at_least_v8 = false; }
 
-  if (pixelsize == 4) {
+  // The mask is written in the output clip's format; the vectors may come from a clip of another bit depth.
+  // Ysc: in the output clip's bit depth, 0..1 for float
+  clip_pixelsize = vi.ComponentSize();
+  clip_float = clip_pixelsize == 4;
+  if (clip_float) {
     if (Ysc < 0) // default if not provided: -9999
       sceneChangeValue_f = 1.0f;
     else
-      sceneChangeValue_f = clamp(Ysc, 0.0f, 1.0f); // (Ysc < 0) ? 0 : ((Ysc > 255) ? 255 : Ysc);
+      sceneChangeValue_f = clamp(Ysc, 0.0f, 1.0f);
   }
   else {
+    const int max_value = (1 << vi.BitsPerComponent()) - 1;
     if (Ysc < 0)
-      sceneChangeValue = (1 << bits_per_pixel) - 1;
+      sceneChangeValue = max_value;
     else
-      sceneChangeValue = clamp(int(Ysc), 0, (1 << bits_per_pixel) - 1);
+      sceneChangeValue = clamp(int(Ysc), 0, max_value);
   }
 }
 
@@ -60,43 +66,31 @@ PVideoFrame __stdcall MVSCDetection::GetFrame(int n, IScriptEnvironment* env)
   PVideoFrame mvn = mvClip.GetFrame(n, env);
    mvClip.Update(mvn, env);
 
-   if ( mvClip.IsUsable() )
-  {
-     if((vi.IsYUV() || vi.IsYUVA()) )
-     {
-      MemZoneSet(dst->GetWritePtr(PLANAR_Y), 0, dst->GetRowSize(PLANAR_Y), dst->GetHeight(PLANAR_Y), 0, 0, dst->GetPitch(PLANAR_Y));
-      MemZoneSet(dst->GetWritePtr(PLANAR_U), 0, dst->GetRowSize(PLANAR_U), dst->GetHeight(PLANAR_U), 0, 0, dst->GetPitch(PLANAR_U));
-      MemZoneSet(dst->GetWritePtr(PLANAR_V), 0, dst->GetRowSize(PLANAR_V), dst->GetHeight(PLANAR_V), 0, 0, dst->GetPitch(PLANAR_V));
-     }
-     else
-     {
-      MemZoneSet(dst->GetWritePtr(), 0, dst->GetRowSize(), dst->GetHeight(), 0, 0, dst->GetPitch());
-     }
+  // 0 without scene change (0.0 for float), else the scene change value, on every color plane
+  const bool sc = !mvClip.IsUsable();
+  static const int planes_y[3] = { PLANAR_Y, PLANAR_U, PLANAR_V };
+  static const int planes_r[3] = { PLANAR_G, PLANAR_B, PLANAR_R };
+  const int *planes = vi.IsRGB() ? planes_r : planes_y;
+  const int planecount = !vi.IsPlanar() ? 1 : ClipFnc::is_grey(vi) ? 1 : 3; // packed RGB: one plane
+  for (int p = 0; p < planecount; p++) {
+    const int plane = vi.IsPlanar() ? planes[p] : 0;
+    BYTE *ptr = dst->GetWritePtr(plane);
+    const int pitch = dst->GetPitch(plane);
+    const int rowsize = dst->GetRowSize(plane);
+    const int height = dst->GetHeight(plane);
+    if (!sc)
+      MemZoneSet(ptr, 0, rowsize, height, 0, 0, pitch);
+    else if (clip_pixelsize == 1)
+      MemZoneSet(ptr, sceneChangeValue, rowsize, height, 0, 0, pitch);
+    else if (clip_pixelsize == 2) {
+      const uint16_t v = (uint16_t)sceneChangeValue;
+      for (int y = 0; y < height; y++)
+        std::fill_n(reinterpret_cast<uint16_t *>(ptr + y * pitch), rowsize / 2, v);
+    }
+    else
+      for (int y = 0; y < height; y++)
+        std::fill_n(reinterpret_cast<float *>(ptr + y * pitch), rowsize / 4, sceneChangeValue_f);
   }
-   else {
-     if((vi.IsYUV() || vi.IsYUVA()) )
-     {
-       if (pixelsize == 1) {
-         MemZoneSet(dst->GetWritePtr(PLANAR_Y), sceneChangeValue, dst->GetRowSize(PLANAR_Y), dst->GetHeight(PLANAR_Y), 0, 0, dst->GetPitch(PLANAR_Y));
-         MemZoneSet(dst->GetWritePtr(PLANAR_U), sceneChangeValue, dst->GetRowSize(PLANAR_U), dst->GetHeight(PLANAR_U), 0, 0, dst->GetPitch(PLANAR_U));
-         MemZoneSet(dst->GetWritePtr(PLANAR_V), sceneChangeValue, dst->GetRowSize(PLANAR_V), dst->GetHeight(PLANAR_V), 0, 0, dst->GetPitch(PLANAR_V));
-       }
-       else if (pixelsize == 2) {
-         fill_plane<uint16_t>(dst->GetWritePtr(PLANAR_Y), dst->GetHeight(PLANAR_Y), dst->GetPitch(PLANAR_Y), sceneChangeValue);
-         fill_plane<uint16_t>(dst->GetWritePtr(PLANAR_U), dst->GetHeight(PLANAR_U), dst->GetPitch(PLANAR_U), sceneChangeValue);
-         fill_plane<uint16_t>(dst->GetWritePtr(PLANAR_V), dst->GetHeight(PLANAR_V), dst->GetPitch(PLANAR_V), sceneChangeValue);
-       }
-       else if (pixelsize == 4) {
-         fill_plane<float>(dst->GetWritePtr(PLANAR_Y), dst->GetHeight(PLANAR_Y), dst->GetPitch(PLANAR_Y), sceneChangeValue_f);
-         fill_plane<float>(dst->GetWritePtr(PLANAR_U), dst->GetHeight(PLANAR_U), dst->GetPitch(PLANAR_U), sceneChangeValue_f);
-         fill_plane<float>(dst->GetWritePtr(PLANAR_V), dst->GetHeight(PLANAR_V), dst->GetPitch(PLANAR_V), sceneChangeValue_f);
-       }
-     }
-     else
-     {
-      MemZoneSet(dst->GetWritePtr(), sceneChangeValue, dst->GetRowSize(), dst->GetHeight(), 0, 0, dst->GetPitch());
-     }
-   }
 
   ClipFnc::copy_alpha_from(dst, child, n, vi, env);
   return dst;

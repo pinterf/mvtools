@@ -1,5 +1,9 @@
 Change log
 - 2.7.50 (20261126)
+  - Fix: MSCDetection with a clip of another bit depth than the vectors' source (e.g. float or 16 bit clip,
+    8 bit vectors): the mask was written in the vectors' sample size and bit depth (float: 0xFF bytes, 16 bit:
+    Ysc=100 written as 0x6464). Now in the clip's format, Ysc in the clip's bit depth as documented. Planar RGB:
+    all planes are written, not only the first one byte by byte.
   - Fix: MCompensate recursion had no effect at the default time=100: the blend used the time weight instead of
     the recursion weight (since 2.7.0.22). Also: the loop frame was used uninitialized (nondeterministic output)
     and never padded, a scene change copied it shifted, a super of another bit depth than the vectors was blended
