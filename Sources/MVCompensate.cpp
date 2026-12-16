@@ -68,6 +68,7 @@ MVCompensate::MVCompensate(
   bits_per_pixel_super = super->GetVideoInfo().BitsPerComponent();
   pixelsize_super_shift = ilog2(pixelsize_super);
   ovrBufferElementSize = pixelsize_super == 1 ? sizeof(short) : sizeof(int); // for 10-16 bits and float: 32 bit int or float tmp buffer
+  half_super = super->GetVideoInfo().IsFloat16(); // float tmp buffer
   ovrBufferElementSize_shift = ilog2(ovrBufferElementSize);
 
   planecount = ClipFnc::nbr_planes_processed(vi);
@@ -126,6 +127,8 @@ MVCompensate::MVCompensate(
     env_ptr->ThrowError("MCompensate: time must be 0.0 to 100.0");
   time256 = int(256 * _time100 / 100);
 
+  if (recursion > 0 && half_super)
+    env_ptr->ThrowError("MCompensate: recursion is not supported for 16 bit float (half) clips");
   if (recursion > 0 && nPel > 1)
   {
     env_ptr->ThrowError("MCompensate: recursion is not supported for Pel>1");
@@ -180,6 +183,10 @@ MVCompensate::MVCompensate(
 
   OVERSLUMA16 = get_overlaps_function(nBlkSizeX, nBlkSizeY, sizeof(uint16_t), arch);
   OVERSCHROMA16 = get_overlaps_function(nBlkSizeX >> nLogxRatioUVs[1], nBlkSizeY >> nLogyRatioUVs[1], sizeof(uint16_t), arch);
+  if (half_super) { // the 2 byte overlap path with half samples and a float accumulator
+    OVERSLUMA16 = get_overlaps_function_half(nBlkSizeX, nBlkSizeY);
+    OVERSCHROMA16 = get_overlaps_function_half(nBlkSizeX >> nLogxRatioUVs[1], nBlkSizeY >> nLogyRatioUVs[1]);
+  }
 
   OVERSLUMA32 = get_overlaps_function(nBlkSizeX, nBlkSizeY, sizeof(float), arch);
   OVERSCHROMA32 = get_overlaps_function(nBlkSizeX >> nLogxRatioUVs[1], nBlkSizeY >> nLogyRatioUVs[1], sizeof(float), arch);
@@ -473,6 +480,14 @@ PVideoFrame __stdcall MVCompensate::GetFrame(int n, IScriptEnvironment* env_ptr)
           if (pPlanes[2])
             Short2Bytes(pDst[2], nDstPitches[2], (uint16_t *)DstShortV, dstShortPitchUV, nWidth_B >> nLogxRatioUVs[2], nHeight_B >> nLogyRatioUVs[2]);
         }
+      }
+      else if (half_super)
+      {
+        Short2Bytes_FloatInInt32ArrayToHalf((uint16_t *)(pDst[0]), nDstPitches[0], (float *)DstShort, dstShortPitch, nWidth_B, nHeight_B);
+        if (pPlanes[1])
+          Short2Bytes_FloatInInt32ArrayToHalf((uint16_t *)(pDst[1]), nDstPitches[1], (float *)DstShortU, dstShortPitchUV, nWidth_B >> nLogxRatioUVs[1], nHeight_B >> nLogyRatioUVs[1]);
+        if (pPlanes[2])
+          Short2Bytes_FloatInInt32ArrayToHalf((uint16_t *)(pDst[2]), nDstPitches[2], (float *)DstShortV, dstShortPitchUV, nWidth_B >> nLogxRatioUVs[2], nHeight_B >> nLogyRatioUVs[2]);
       }
       else if (pixelsize_super == 2)
       {

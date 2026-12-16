@@ -112,7 +112,6 @@ AVSValue __cdecl Create_MVShow(AVSValue args, void* user_data, IScriptEnvironmen
 
 AVSValue __cdecl Create_MVCompensate(AVSValue args, void* user_data, IScriptEnvironment* env)
 {
-  refuse_half_clips(args, "MCompensate", env);
   const sad_t thsad = args[5].AsInt(10000);   // thSAD
 
   const bool planar = args[11].AsBool(false);

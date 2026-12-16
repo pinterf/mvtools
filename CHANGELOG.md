@@ -4,7 +4,9 @@ Change log
     only part of the frame was copied, the vectors were drawn in the vectors' sample size, the tolerance was
     scaled by the super's bit depth. Now copy and drawing follow the super clip (float too), the tolerance the vectors.
   - MSuper: 16 bit float (half) source. Made in 32 bit float, rounded to half once: the float super of the source,
-    rounded. The other filters do not take a half super yet.
+    rounded.
+  - MCompensate: 16 bit float (half) source and super; overlap in float, rounded to half once. Not with recursion.
+  - The other filters do not take 16 bit float yet.
   - 16 bit float (half, AviSynth+ interface V15) clips are refused with an error by every filter. They report
     16 bits and 2 bytes per sample, as 16 bit integer, and were processed as such: wrong output, no error.
     avisynth.h updated to V15.

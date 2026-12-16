@@ -60,6 +60,7 @@ private:
   MvClipArray    _mv_clip_arr;
   bool scBehavior;
   int recursion;
+  bool half_super; // 16 bit float (half) source and super: 2 byte copies, half overlap functions and store
   bool fields;
   PClip super;
   //bool isse_flag;

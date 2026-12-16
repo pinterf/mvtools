@@ -30,6 +30,7 @@
 #include <smmintrin.h>
 #endif
 #include "BlockSizes.h"
+#include "float16.h"
 #ifdef NEON_INTRINSICS
 #include "overlap_neon.h"
 #endif
@@ -718,6 +719,48 @@ void Overlaps_uint8_t_sse4(uint16_t* pDst0, int nDstPitch, const unsigned char* 
   }
 }
 #endif // INTEL_INTRINSICS
+
+void Short2Bytes_FloatInInt32ArrayToHalf(uint16_t *pDst, int nDstPitch, const float *pDstInt, int dstIntPitch, int nWidth, int nHeight)
+{
+  for (int h = 0; h < nHeight; h++)
+  {
+    for (int i = 0; i < nWidth; i++)
+      pDst[i] = float_to_half(pDstInt[i]);
+    pDst += nDstPitch / sizeof(uint16_t);
+    pDstInt += dstIntPitch; // int/float (4 byte) granularity
+  }
+}
+
+// As Overlaps_float_C, the source samples are 16 bit float (half), widened to float: the same sums as the float
+// version on the widened source. Here and not in overlap.h: only base instruction set code.
+template <int blockWidth, int blockHeight>
+static void Overlaps_half_C(uint16_t *pDst0, int nDstPitch, const unsigned char *pSrc, int nSrcPitch, short *pWin, int nWinPitch)
+{
+  float *pDst = reinterpret_cast<float *>(pDst0);
+  for (int j = 0; j < blockHeight; j++)
+  {
+    for (int i = 0; i < blockWidth; i++)
+    {
+      float val = half_to_float(reinterpret_cast<const uint16_t *>(pSrc)[i]);
+      float win = pWin[i] * (1.0f / 2048.0f);
+      pDst[i] = pDst[i] + val * win;
+    }
+    pDst += nDstPitch;
+    pSrc += nSrcPitch;
+    pWin += nWinPitch;
+  }
+}
+
+OverlapsFunction *get_overlaps_function_half(int BlockX, int BlockY)
+{
+  std::map<std::tuple<int, int>, OverlapsFunction*> func_overlaps;
+  using std::make_tuple;
+#define MAKE_OVR_FN(x, y) func_overlaps[make_tuple(x, y)] = Overlaps_half_C<x, y>;
+  MVTOOLS_BLOCKSIZES(MAKE_OVR_FN)
+#undef MAKE_OVR_FN
+  auto it = func_overlaps.find(make_tuple(BlockX, BlockY));
+  return it != func_overlaps.end() ? it->second : nullptr;
+}
 
 OverlapsFunction *get_overlaps_function(int BlockX, int BlockY, int pixelsize, arch_t arch)
 {
