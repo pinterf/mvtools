@@ -30,7 +30,8 @@
     <ol>
         <li><a href="#mvtools">About MVTools</a></li>
         <li><a href="#version2">About MVTools version 2</a></li>
-        <li><a href="#functions">Function descriptions</a></li>
+        <li><a href="#functions">Function descriptions</a>
+            (<a href="#overview">overview of the compensation and interpolation filters</a>)</li>
         <li><a href="#examples">Examples</a></li>
         <li>
             <a href="#disclaimer">
@@ -197,6 +198,26 @@
     </p>
 
     <h2><a name="functions"></a>III) Function descriptions</h2>
+    <h3><a name="overview"></a>Overview: compensation and interpolation filters</h3>
+    <p>
+        All of them take the source clip, a super clip (MSuper) and vectors (MAnalyse, MRecalculate).
+    </p>
+    <table>
+        <tr><th>Filter</th><th>Vectors</th><th>Output</th><th>How the picture is made</th><th>Typical use</th></tr>
+        <tr><td><b>MCompensate</b></td><td>one clip (backward or forward; a multi-vector clip with <var>tr</var>)</td><td>the reference frame moved to the current frame (or part of the way, <var>time</var>)</td><td>blocks copied along their vectors, overlapping blocks summed with windows; the frames are not blended</td><td>input of temporal denoisers, frame comparison</td></tr>
+        <tr><td><b>MFlow</b></td><td>one clip</td><td>the reference frame moved to the current frame (or part of the way, <var>time</var>)</td><td>per-pixel flow: the block vectors interpolated to every pixel, the pixels fetched along them (<var>mode&nbsp;= 0</var>; <var>mode&nbsp;= 1</var> is a debug mode)</td><td>smoother than MCompensate (no block edges): denoising, deinterlacing</td></tr>
+        <tr><td><b>MFlowInter</b></td><td>backward and forward, the same <var>delta</var></td><td>one frame between the current and the next frame (<var>time</var>, default 50)</td><td>per-pixel flow from both frames, blended by occlusion masks (<var>ml</var>)</td><td>a single in-between frame, e.g. to replace a damaged frame</td></tr>
+        <tr><td><b>MFlowFps</b></td><td>backward and forward</td><td>the whole clip at a new frame rate (<var>num</var>, <var>den</var>)</td><td>the MFlowInter interpolation for every new frame; occlusion handling by <var>mask</var> 0-2</td><td>frame rate conversion: the best quality, the slowest</td></tr>
+        <tr><td><b>MBlockFps</b></td><td>backward and forward</td><td>the whole clip at a new frame rate (<var>num</var>, <var>den</var>)</td><td>blocks moved along the vectors and blended; occlusion handling by <var>mode</var> 0-8 (average, median, masked)</td><td>faster frame rate conversion, block structure may show</td></tr>
+        <tr><td><b>MFlowBlur</b></td><td>backward and forward</td><td>the clip at the same frame rate</td><td>samples averaged along the per-pixel flow (<var>blur</var>: shutter time in percent, <var>prec</var>)</td><td>simulated motion blur (camera shutter)</td></tr>
+    </table>
+    <p>
+        MCompensate moves blocks and does not blend frames: its pictures at an intermediate <var>time</var> are block
+        based, with doubled or missing details at occlusions. The MFlow family works per pixel and (except MFlow) uses
+        both neighbour frames with occlusion handling, so it is the one for in-between frames and frame rate
+        conversion. MBlockFps is the block based (faster) alternative to MFlowFps. The temporal denoisers
+        (MDegrain1-6, MDegrainN) compensate internally as MCompensate does and average the compensated frames.
+    </p>
     <h3>Common parameters</h3>
     <p>
         Filters that use motion vectors have common parameters.
@@ -2433,7 +2454,8 @@ Planar2Interleaved() # convert back to normal interleave YUY2
     <ul>
         <li>
             Documentation: MCompensate <var>time</var> (was missing: the cases and the use), MFlow <var>tclip</var>
-            marked as not implemented (ignored since 2.7.0.22).
+            marked as not implemented (ignored since 2.7.0.22). Overview table of the compensation and
+            interpolation filters (start of section III).
         </li>
         <li>
             Fix: MSCDetection with a clip of another bit depth than the vectors' source (e.g. float or 16 bit clip, 8
