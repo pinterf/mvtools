@@ -11,32 +11,19 @@ Change log
   - Fix: MShow with a super clip of another bit depth than the vectors' source (e.g. float super, 8 bit vectors):
     only part of the frame was copied, the vectors were drawn in the vectors' sample size, the tolerance was
     scaled by the super's bit depth. Now copy and drawing follow the super clip (float too), the tolerance the vectors.
-  - MSuper: 16 bit float (half) source. Made in 32 bit float, rounded to half once: the float super of the source,
-    rounded.
-  - MCompensate: 16 bit float (half) source and super; overlap in float, rounded to half once. With recursion: the
-    super frames widened to 32 bit float, the float recursion loop, rounded to half once.
-  - MDegrain1-6, MDegrainN: 16 bit float (half) source and super; processed in 32 bit float (overlap, limit),
-    rounded to half once.
-  - MFlow, MFlowInter, MFlowFps, MFlowBlur, MBlockFps: 16 bit float (half) source and super; the frames read are
-    widened to 32 bit float, the float code runs, the result is rounded to half once.
+  - 16 bit float (half, Avisynth+ interface V15; avisynth.h updated to V15): MSuper, MCompensate (also with recursion),
+    MDegrain1-6, MDegrainN, MFlow, MFlowInter, MFlowFps, MFlowBlur, MBlockFps, MMask, MSCDetection and MShow take half
+    clips. The result is the 32 bit float result of the clips widened to float, rounded to half once. The vectors
+    come from an 8-16 bit clip, as for 32 bit float: MAnalyse and MRecalculate refuse half clips, MDepan as well.
+    (Half clips report 16 bits and 2 bytes per sample, as 16 bit integer: without these checks they were processed
+    as 16 bit integer.)
   - Fix: MDegrainN with 32 bit float clips and block sizes over about 45x45 (48x64, 64x48, 64x64) with overlap
     wrote past its block buffer (crash). The buffer was sized for 2 byte samples.
-  - MMask, MSCDetection, MShow: 16 bit float (half) clips. MMask, MShow: made in 32 bit float, rounded to half
-    once; MSCDetection: the float values rounded.
-  - 16 bit float (half) <-> 32 bit float plane conversions: F16C (with AVX2) and NEON versions, bit-identical to C.
-  - MDegrain1-6, MDegrainN, 32 bit float and 16 bit float (half): AVX2 (half: F16C) and NEON kernels for the
-    weighted sums, AVX2 for the float overlap accumulation; bit-identical to C. x64, 1920x1080, bs16 ov8:
-    MDegrain1 float 56.4 -> 41.1 ms/frame, half 97.3 -> 48.7; MDegrain3 float 76.8 -> 48.6, half 137.8 -> 55.4
-    (MSuper and MAnalyse included).
-  - MCompensate overlap, 32 bit float and 16 bit float (half): AVX2 (half: F16C) and NEON (half) kernels, the half
-    result rounded by the SIMD converter; bit-identical to C. x64, 1920x1080, bs16 ov8: float 37.5 -> 28.5
-    ms/frame, half 46.2 -> 35.1 (MSuper and MAnalyse included).
-  - MDegrain1-6, MDegrainN limit (< 255), 32 bit float and 16 bit float (half): AVX2 (half: F16C) and NEON;
-    bit-identical to C. Small: one pass per plane, about 1-2 ms of a 1920x1080 half frame.
-  - MDepan does not take 16 bit float yet.
-  - 16 bit float (half, AviSynth+ interface V15) clips are refused with an error by every filter. They report
-    16 bits and 2 bytes per sample, as 16 bit integer, and were processed as such: wrong output, no error.
-    avisynth.h updated to V15.
+  - SIMD, bit-identical to C, for 32 bit float and 16 bit float (half): the half <-> float plane conversions (F16C
+    with AVX2, NEON); MDegrain1-6, MDegrainN weighted sums (AVX2, half: F16C; NEON), the float overlap accumulation
+    (AVX2) and the limit (AVX2, NEON); MCompensate overlap (AVX2; NEON for half). x64, 1920x1080, bs16 ov8, ms/frame
+    with MSuper and MAnalyse: MDegrain1 float 56.4 -> 41.1, half 97.3 -> 48.7; MDegrain3 float 76.8 -> 48.6,
+    half 137.8 -> 55.4; MCompensate float 37.5 -> 28.5, half 46.2 -> 35.1.
   - Fix (#72): MDegrain1-6, MDegrainN lsb=true failed on classic AviSynth 2.6 (and AviSynth+ before the high bit
     depth formats) with "invalid pixel_type" at the first frame. Since 2.7.48: lsb=true uses the out16=true path,
     whose 16 bit frames these hosts do not know. There the 16 bit result is held in an 8 bit frame of double width.

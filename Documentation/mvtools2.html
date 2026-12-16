@@ -116,6 +116,8 @@
         Since 2.7.40 almost all 8-32 bit Y, YUV and planar RGB colorspaces are supported for many filters.
         Since 2.7.48 the formats of Avisynth+ interface V13 (Y with alpha (YA), 4:1:0, 4:1:1, 4:4:0 in all bit depths)
         and clips with alpha (YUVA) are supported as well. The alpha plane is copied from the source, it is not processed.
+        Since 2.7.50 the 16 bit float (half) formats of Avisynth+ interface V15 are supported by MSuper and the filters
+        working on the source and super clips: the result is the 32 bit float result rounded to half once.
         Except that for motion vector search only 8-16 bit Y or YUV clips are supported.
 
         Use color format conversion and try using (smart) bob-deinterlace for
@@ -298,10 +300,11 @@
         That is one of reasons why we additionally use source clip with client
         functions.
         You may have a look to super clip yourself (it has normal format).
-        Supported formats: greyscale (Y, YA), YUV(A) 4:2:0, 4:2:2, 4:4:4, 4:1:0, 4:1:1, 4:4:0 and planar RGB(A) 8-32 bits, YUY2
+        Supported formats: greyscale (Y, YA), YUV(A) 4:2:0, 4:2:2, 4:4:4, 4:1:0, 4:1:1, 4:4:0 and planar RGB(A) 8-32 bits,
+        16 bit float (half, 2.7.50), YUY2
         You can use different Super clip for generation vectors with MAnalyze and a different
         super clip format for the actual action. Thus MFlowFPS can support native RGB (planar),
-        and MDegrain can work with 32 bit float input clips.
+        and MDegrain can work with 32 bit float (or 16 bit float) input clips; the vectors come from an 8-16 bit clip.
     </p>
     <p class="var">hpad</p>
     <p>
@@ -1027,6 +1030,20 @@ MDegrain1(super, bv, fv, thSAD=400)</pre>
         <var>recursion&nbsp;= 100</var> is full recursion similar to in-loop
         <var>mode&nbsp;= 2</var> of old MVTools v0.9.x.
         Do not use recursive mode unless you know what do you do.
+    </p>
+    <p>
+        What it does: each output frame is compensated from a running blend instead of the plain reference frame:
+        <code>loop = recursion/100 * (previous output) + (1 - recursion/100) * reference</code>.
+        The previous outputs were compensated themselves, so the result is a recursive (IIR) temporal average along
+        the motion: strong, long term smoothing from a single vector clip, e.g. as a reference for a temporal filter.
+        The price: errors (bad vectors, occlusions) are carried on into the next frames as smearing or trails.
+    </p>
+    <p>
+        Limits: pel=1 only. The result depends on the previous frames: the frames must be requested in order, a seek
+        starts a new history (the first frame uses the reference frame). With recursion the filter runs MT_SERIALIZED.
+        Recursion works since 2.7.50: from 2.7.0.22 to 2.7.49 it had no effect at the default time=100 (the time weight
+        was used instead of the recursion weight), and the loop frame was used uninitialized and unpadded.
+        16 bit float (half) clips are processed in 32 bit float in this mode (2.7.50).
     </p>
     <p class="var">thSAD</p>
     <p>
@@ -2385,6 +2402,45 @@ Planar2Interleaved() # convert back to normal interleave YUY2
 
     <p>2.7.50 (20261126)</p>
     <ul>
+        <li>
+            Fix: MSCDetection with a clip of another bit depth than the vectors' source (e.g. float or 16 bit clip, 8
+            bit vectors): the mask was written in the vectors' sample size and bit depth (float: 0xFF bytes, 16 bit:
+            Ysc=100 written as 0x6464). Now in the clip's format, Ysc in the clip's bit depth as documented. Planar RGB:
+            all planes are written, not only the first one byte by byte.
+        </li>
+        <li>
+            Fix: MCompensate recursion had no effect at the default time=100: the blend used the time weight instead of
+            the recursion weight (since 2.7.0.22). Also: the loop frame was used uninitialized (nondeterministic output)
+            and never padded, a scene change copied it shifted, a super of another bit depth than the vectors was
+            blended in the vectors' sample size. MT mode with recursion: MT_SERIALIZED (each frame depends on the
+            previous one).
+        </li>
+        <li>
+            Fix: MShow with a super clip of another bit depth than the vectors' source (e.g. float super, 8 bit
+            vectors): only part of the frame was copied, the vectors were drawn in the vectors' sample size, the
+            tolerance was scaled by the super's bit depth. Now copy and drawing follow the super clip (float too), the
+            tolerance the vectors.
+        </li>
+        <li>
+            16 bit float (half, Avisynth+ interface V15; avisynth.h updated to V15): MSuper, MCompensate (also with
+            recursion), MDegrain1-6, MDegrainN, MFlow, MFlowInter, MFlowFps, MFlowBlur, MBlockFps, MMask, MSCDetection
+            and MShow take half clips. The result is the 32 bit float result of the clips widened to float, rounded to
+            half once. The vectors come from an 8-16 bit clip, as for 32 bit float: MAnalyse and MRecalculate refuse
+            half clips, MDepan as well. (Half clips report 16 bits and 2 bytes per sample, as 16 bit integer: without
+            these checks they were processed as 16 bit integer.)
+        </li>
+        <li>
+            Fix: MDegrainN with 32 bit float clips and block sizes over about 45x45 (48x64, 64x48, 64x64) with overlap
+            wrote past its block buffer (crash). The buffer was sized for 2 byte samples.
+        </li>
+        <li>
+            SIMD, bit-identical to C, for 32 bit float and 16 bit float (half): the half &lt;-&gt; float plane
+            conversions (F16C with AVX2, NEON); MDegrain1-6, MDegrainN weighted sums (AVX2, half: F16C; NEON), the float
+            overlap accumulation (AVX2) and the limit (AVX2, NEON); MCompensate overlap (AVX2; NEON for half). x64,
+            1920x1080, bs16 ov8, ms/frame with MSuper and MAnalyse: MDegrain1 float 56.4 -&gt; 41.1, half 97.3 -&gt;
+            48.7; MDegrain3 float 76.8 -&gt; 48.6, half 137.8 -&gt; 55.4; MCompensate float 37.5 -&gt; 28.5, half 46.2
+            -&gt; 35.1.
+        </li>
         <li>
             Fix (#72): MDegrain1-6, MDegrainN lsb=true failed on classic AviSynth 2.6 (and AviSynth+ before the high bit
             depth formats) with "invalid pixel_type" at the first frame. Since 2.7.48: lsb=true uses the out16=true path,
