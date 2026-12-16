@@ -1,5 +1,8 @@
 Change log
 - 2.7.50 (20261126)
+  - Fix: MShow with a super clip of another bit depth than the vectors' source (e.g. float super, 8 bit vectors):
+    only part of the frame was copied, the vectors were drawn in the vectors' sample size, the tolerance was
+    scaled by the super's bit depth. Now copy and drawing follow the super clip (float too), the tolerance the vectors.
   - 16 bit float (half, AviSynth+ interface V15) clips are refused with an error by every filter. They report
     16 bits and 2 bytes per sample, as 16 bit integer, and were processed as such: wrong output, no error.
     avisynth.h updated to V15.

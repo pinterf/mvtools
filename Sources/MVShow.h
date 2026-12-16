@@ -65,6 +65,11 @@ private:
     int  nSuperHPad;
     int  nSuperVPad;
 
+  // sample size and bit depth of the super clip: the copy and the drawing. MVFilter's pixelsize and
+  // bits_per_pixel are the vector clip's (its SAD scale), the vectors may come from a clip of another bit depth.
+  int pixelsize_super;
+  int bits_per_pixel_super;
+
 //	inline static double BDABS(double x)
 //		{ return ( x < 0 ) ? -x : x; }
 
@@ -86,7 +91,12 @@ public:
   void DrawMV(unsigned char *pDst, int nDstPitch, int scale,
           int x, int y, int sizex, int sizey, int w, int h, VECTOR vector, int pel);
   template<typename pixel_t>
-  void DrawPixel(unsigned char *pDst, int nDstPitch, int x, int y, int w, int h, int luma);
+  void DrawLine(unsigned char *pDst, int nDstPitch, int x0, int y0, int endVal, int incrementVal, int decInc,
+                bool yLonger, int w, int h);
+  template<typename pixel_t>
+  void DrawBlock(unsigned char *pDst, int nDstPitch, int x0, int y0, int x1, int y1);
+  template<typename pixel_t>
+  void DrawPixel(unsigned char *pDst, int nDstPitch, int x, int y, int w, int h, pixel_t luma);
 };
 
 #endif

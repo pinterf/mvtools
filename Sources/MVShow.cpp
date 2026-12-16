@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <algorithm>
 #include <cstdio>
+#include <type_traits>
 #include "types.h"
 //#include <intrin.h>
 
@@ -68,7 +69,9 @@ mvClip(vectors, nSCD1, nSCD2, env, 1, 0)
   //int nSuperModeYUV = params.nModeYUV;
   //int nSuperLevels = params.nLevels;
 
-  nTolerance = nTolerance << (vi.BitsPerComponent() - 8); // scale sad tolerance
+  pixelsize_super = vi.ComponentSize();
+  bits_per_pixel_super = vi.BitsPerComponent();
+  nTolerance = nTolerance << (bits_per_pixel - 8); // scale sad tolerance to the SAD of the vectors
 
   // params.nWidth / nHeight: the real frame size, without the edgepad extension of the super planes
   if (nHeight != nHeightS || nWidth != params.nWidth)
@@ -112,10 +115,10 @@ PVideoFrame __stdcall MVShow::GetFrame(int n, IScriptEnvironment* env)
        nDstPitches[2] = VPITCH(dst);
 
   // Copy the frame into the created frame
-   env->BitBlt(pDst[0], nDstPitches[0], pSrc[0], nSrcPitches[0], vi.width*pixelsize, vi.height);
+   env->BitBlt(pDst[0], nDstPitches[0], pSrc[0], nSrcPitches[0], vi.width*pixelsize_super, vi.height);
    if (!ClipFnc::is_grey(vi)) {
-      env->BitBlt(pDst[1], nDstPitches[1], pSrc[1], nSrcPitches[1], vi.width / xRatioUV * pixelsize, vi.height / yRatioUV);
-      env->BitBlt(pDst[2], nDstPitches[2], pSrc[2], nSrcPitches[2], vi.width / xRatioUV * pixelsize, vi.height / yRatioUV);
+      env->BitBlt(pDst[1], nDstPitches[1], pSrc[1], nSrcPitches[1], vi.width / xRatioUV * pixelsize_super, vi.height / yRatioUV);
+      env->BitBlt(pDst[2], nDstPitches[2], pSrc[2], nSrcPitches[2], vi.width / xRatioUV * pixelsize_super, vi.height / yRatioUV);
     }
   //   if ( !nPlane )
 
@@ -153,24 +156,29 @@ PVideoFrame __stdcall MVShow::GetFrame(int n, IScriptEnvironment* env)
     const int y0 = std::max(nSuperVPad + y, 0);
     const int x1 = std::min(nSuperHPad + x + nBlkSizeX, vi.width);
     const int y1 = std::min(nSuperVPad + y + nBlkSizeY, vi.height);
-    if (pixelsize == 1) {
-      for (int h = y0; h < y1; h++)
-        for (int w = x0; w < x1; w++)
-          pDst[0][w + h * nDstPitches[0]] = 255;
-    }
-    else { // pixelsize == 2
-      const int pixel_max = (1 << bits_per_pixel) - 1;
-      for (int h = y0; h < y1; h++)
-        for (int w = x0; w < x1; w++)
-          reinterpret_cast<uint16_t*>(pDst[0] + h * nDstPitches[0])[w] = pixel_max;
-    }
+    if (pixelsize_super == 1)
+      DrawBlock<uint8_t>(pDst[0], nDstPitches[0], x0, y0, x1, y1);
+    else if (pixelsize_super == 2)
+      DrawBlock<uint16_t>(pDst[0], nDstPitches[0], x0, y0, x1, y1);
+    else
+      DrawBlock<float>(pDst[0], nDstPitches[0], x0, y0, x1, y1);
   }
   ClipFnc::fill_alpha_opaque(dst, vi); // the super clip has no meaningful alpha
   return dst;
 }
 
+// the selected block in full luma (1.0 for float)
 template<typename pixel_t>
-MV_FORCEINLINE void MVShow::DrawPixel(unsigned char *pDst, int nDstPitch, int x, int y, int w, int h, int luma)
+void MVShow::DrawBlock(unsigned char *pDst, int nDstPitch, int x0, int y0, int x1, int y1)
+{
+  const pixel_t luma_max = std::is_floating_point_v<pixel_t> ? pixel_t(1) : pixel_t((1 << bits_per_pixel_super) - 1);
+  for (int h = y0; h < y1; h++)
+    for (int w = x0; w < x1; w++)
+      reinterpret_cast<pixel_t*>(pDst + h * nDstPitch)[w] = luma_max;
+}
+
+template<typename pixel_t>
+MV_FORCEINLINE void MVShow::DrawPixel(unsigned char *pDst, int nDstPitch, int x, int y, int w, int h, pixel_t luma)
 {
   // w, h: frame size. The line can leave the frame: scale > 1, or vectors made with larger padding
   // than the padding of the super clip (e.g. MScaleVect)
@@ -203,41 +211,31 @@ void MVShow::DrawMV(unsigned char *pDst, int nDstPitch, int scale,
   int decInc;
   if (longLen==0) decInc=0;
   else decInc = (shortLen << 16) / longLen;
-  int j=0;
-  if (yLonger) {
-    if (pixelsize == 1) {
-      for (int i = 0; i != endVal; i += incrementVal) {
-        int luma = 255 - i *(255 - 160) / endVal;
-        DrawPixel<uint8_t>(pDst, nDstPitch, x0 + (j >> 16), y0 + i, w, h, luma);
-        j += decInc;
-      }
-    }
-    else { // pixelsize == 2
-      const int max_pixel_value = (1 << bits_per_pixel) - 1;
-      const int pixel160 = 160 << (bits_per_pixel - 8);
-      for (int i = 0; i != endVal; i += incrementVal) {
-        int luma = max_pixel_value - i *(max_pixel_value - pixel160) / endVal;
-        DrawPixel<uint16_t>(pDst, nDstPitch, x0 + (j >> 16), y0 + i, w, h, luma);
-        j += decInc;
-      }
-    }
-  } else {
-    if (pixelsize == 1) {
-      for (int i = 0; i != endVal; i += incrementVal) {
-        int luma = 255 - i *(255 - 160) / endVal;
-        DrawPixel<uint8_t>(pDst, nDstPitch, x0 + i, y0 + (j >> 16), w, h, luma);
-        j += decInc;
-      }
-    }
-    else { // pixelsize == 2
-      const int max_pixel_value = (1 << bits_per_pixel) - 1;
-      const int pixel160 = 160 << (bits_per_pixel - 8);
-      for (int i = 0; i != endVal; i += incrementVal) {
-        int luma = max_pixel_value - i *(max_pixel_value - pixel160) / endVal;
-        DrawPixel<uint16_t>(pDst, nDstPitch, x0 + i, y0 + (j >> 16), w, h, luma);
-        j += decInc;
-      }
-    }
+  if (pixelsize_super == 1)
+    DrawLine<uint8_t>(pDst, nDstPitch, x0, y0, endVal, incrementVal, decInc, yLonger, w, h);
+  else if (pixelsize_super == 2)
+    DrawLine<uint16_t>(pDst, nDstPitch, x0, y0, endVal, incrementVal, decInc, yLonger, w, h);
+  else
+    DrawLine<float>(pDst, nDstPitch, x0, y0, endVal, incrementVal, decInc, yLonger, w, h);
+}
+
+// The vector line from the block center: full luma (1.0 for float) fading towards 160 (8 bit scale) at its end
+template<typename pixel_t>
+void MVShow::DrawLine(unsigned char *pDst, int nDstPitch, int x0, int y0, int endVal, int incrementVal, int decInc,
+                      bool yLonger, int w, int h)
+{
+  constexpr bool is_float = std::is_floating_point_v<pixel_t>;
+  using value_t = std::conditional_t<is_float, float, int>;
+  const value_t luma_max = is_float ? value_t(1) : value_t((1 << bits_per_pixel_super) - 1);
+  const value_t luma160 = is_float ? value_t(160.0f / 255.0f) : value_t(160 << (bits_per_pixel_super - 8));
+  int j = 0;
+  for (int i = 0; i != endVal; i += incrementVal) {
+    const pixel_t luma = pixel_t(luma_max - i * (luma_max - luma160) / endVal);
+    if (yLonger)
+      DrawPixel<pixel_t>(pDst, nDstPitch, x0 + (j >> 16), y0 + i, w, h, luma);
+    else
+      DrawPixel<pixel_t>(pDst, nDstPitch, x0 + i, y0 + (j >> 16), w, h, luma);
+    j += decInc;
   }
 }
 
