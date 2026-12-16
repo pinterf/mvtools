@@ -288,8 +288,8 @@ PVideoFrame __stdcall MVFlowInter::GetFrame(int n, IScriptEnvironment* env)
   // half: the input frames widened, the float work frame (with the frame properties), rounded at the end
   PVideoFrame dstHalf;
   if (half_flag) {
-    src = ClipFnc::widen_half_frame(src, vi_in_work, env);
-    ref = ClipFnc::widen_half_frame(ref, vi_in_work, env);
+    src = ClipFnc::widen_half_frame(src, vi_in_work, env, cpuFlags);
+    ref = ClipFnc::widen_half_frame(ref, vi_in_work, env, cpuFlags);
     dstHalf = dst;
     dst = has_at_least_v8 ? env->NewVideoFrameP(vi_work, &dstHalf) : env->NewVideoFrame(vi_work);
   }
@@ -520,7 +520,7 @@ PVideoFrame __stdcall MVFlowInter::GetFrame(int n, IScriptEnvironment* env)
 
     if (half_flag) {
       if (has_at_least_v8) env->copyFrameProps(dst, dstHalf);
-      ClipFnc::narrow_to_half(dstHalf, dst, vi);
+      ClipFnc::narrow_to_half(dstHalf, dst, vi, cpuFlags);
       dst = dstHalf;
     }
     ClipFnc::copy_alpha_from(dst, child, time256 < 128 ? n : nref, vi, env); // alpha of the nearest frame
@@ -538,8 +538,8 @@ PVideoFrame __stdcall MVFlowInter::GetFrame(int n, IScriptEnvironment* env)
     {
       PVideoFrame ref = child->GetFrame(nref, env);
       if (half_flag) { // the child frames widened, as the finest frames above
-        src = ClipFnc::widen_half_frame(src, vi_work, env);
-        ref = ClipFnc::widen_half_frame(ref, vi_work, env);
+        src = ClipFnc::widen_half_frame(src, vi_work, env, cpuFlags);
+        ref = ClipFnc::widen_half_frame(ref, vi_work, env, cpuFlags);
       }
 
       int planes_y[4] = { PLANAR_Y, PLANAR_U, PLANAR_V, PLANAR_A };
@@ -582,7 +582,7 @@ PVideoFrame __stdcall MVFlowInter::GetFrame(int n, IScriptEnvironment* env)
       }
       if (half_flag) {
         if (has_at_least_v8) env->copyFrameProps(dst, dstHalf);
-        ClipFnc::narrow_to_half(dstHalf, dst, vi);
+        ClipFnc::narrow_to_half(dstHalf, dst, vi, cpuFlags);
         dst = dstHalf;
       }
       ClipFnc::copy_alpha_from(dst, child, time256 < 128 ? n : nref, vi, env); // alpha of the nearest frame

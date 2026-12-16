@@ -102,7 +102,7 @@ PVideoFrame __stdcall MVShow::GetFrame(int n, IScriptEnvironment* env)
   // half: the super frame widened, the float work frame (with the frame properties), rounded at the end
   PVideoFrame dstHalf;
   if (half_flag) {
-    src = ClipFnc::widen_half_frame(src, vi_src_work, env);
+    src = ClipFnc::widen_half_frame(src, vi_src_work, env, cpuFlags);
     dstHalf = dst;
     dst = has_at_least_v8 ? env->NewVideoFrameP(vi_work, &dstHalf) : env->NewVideoFrame(vi_work);
   }
@@ -179,7 +179,7 @@ PVideoFrame __stdcall MVShow::GetFrame(int n, IScriptEnvironment* env)
   }
   if (half_flag) {
     if (has_at_least_v8) env->copyFrameProps(dst, dstHalf);
-    ClipFnc::narrow_to_half(dstHalf, dst, vi);
+    ClipFnc::narrow_to_half(dstHalf, dst, vi, cpuFlags);
     dst = dstHalf;
   }
   ClipFnc::fill_alpha_opaque(dst, vi); // the super clip has no meaningful alpha

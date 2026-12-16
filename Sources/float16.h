@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include "types.h" // INTEL_INTRINSICS, NEON_INTRINSICS
 
 static inline float half_to_float(uint16_t h)
 {
@@ -68,27 +69,23 @@ static inline uint16_t float_to_half(float f)
 }
 
 
-// Whole plane conversions (rows of width samples)
-static inline void half_to_float_plane(float* dst, int dst_pitch_bytes, const uint16_t* src, int src_pitch_bytes,
-  int width, int height)
-{
-  for (int y = 0; y < height; y++) {
-    for (int x = 0; x < width; x++)
-      dst[x] = half_to_float(src[x]);
-    dst = reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(dst) + dst_pitch_bytes);
-    src = reinterpret_cast<const uint16_t*>(reinterpret_cast<const uint8_t*>(src) + src_pitch_bytes);
-  }
-}
-
-static inline void float_to_half_plane(uint16_t* dst, int dst_pitch_bytes, const float* src, int src_pitch_bytes,
-  int width, int height)
-{
-  for (int y = 0; y < height; y++) {
-    for (int x = 0; x < width; x++)
-      dst[x] = float_to_half(src[x]);
-    dst = reinterpret_cast<uint16_t*>(reinterpret_cast<uint8_t*>(dst) + dst_pitch_bytes);
-    src = reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(src) + src_pitch_bytes);
-  }
-}
+// Whole plane conversions: half -> float and float -> half, width in samples, exactly width samples per row
+// (callers convert parts of rows and mvtools' own buffers too). Pointers and pitches in bytes.
+// float16.cpp (C), float16_avx2.cpp (F16C), float16_neon.cpp (fcvtl / fcvtn): the same bits as the scalar
+// functions above.
+typedef void (*HalfFloatPlaneFn)(uint8_t *dstp, int dstpitch, const uint8_t *srcp, int srcpitch, int width, int height);
+void half_to_float_plane_c(uint8_t *dstp, int dstpitch, const uint8_t *srcp, int srcpitch, int width, int height);
+void float_to_half_plane_c(uint8_t *dstp, int dstpitch, const uint8_t *srcp, int srcpitch, int width, int height);
+#ifdef INTEL_INTRINSICS
+void half_to_float_plane_avx2(uint8_t *dstp, int dstpitch, const uint8_t *srcp, int srcpitch, int width, int height);
+void float_to_half_plane_avx2(uint8_t *dstp, int dstpitch, const uint8_t *srcp, int srcpitch, int width, int height);
+#endif
+#ifdef NEON_INTRINSICS
+void half_to_float_plane_neon(uint8_t *dstp, int dstpitch, const uint8_t *srcp, int srcpitch, int width, int height);
+void float_to_half_plane_neon(uint8_t *dstp, int dstpitch, const uint8_t *srcp, int srcpitch, int width, int height);
+#endif
+// the fastest version for the CPU flags (0: C)
+HalfFloatPlaneFn get_half_to_float_plane_function(int cpuFlags);
+HalfFloatPlaneFn get_float_to_half_plane_function(int cpuFlags);
 
 #endif // __MV_FLOAT16_H__

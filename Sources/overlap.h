@@ -221,8 +221,7 @@ void Short2Bytes_Int32toWord16_sse4(uint16_t *pDst, int nDstPitch, int *pDstInt,
 void Short2Bytes_FloatInInt32ArrayToFloat(float *pDst, int nDstPitch, float *pDstInt, int dstIntPitch, int nWidth, int nHeight);
 // the float accumulator rounded to 16 bit float (half)
 void Short2Bytes_FloatInInt32ArrayToHalf(uint16_t *pDst, int nDstPitch, const float *pDstInt, int dstIntPitch, int nWidth, int nHeight);
-// 16 bit float (half) source, 32 bit float target (MDegrain work frame): the copy widened, the limit against the widened source
-void plane_copy_half_to_float_c(uint8_t *dstp, int dstpitch, const uint8_t *srcp, int srcpitch, int width, int height);
+// 16 bit float (half) source, 32 bit float target (MDegrain work frame): the limit against the widened source
 void LimitChanges_srchalf_targetfloat_c(unsigned char *pDst, int nDstPitch, const unsigned char *pSrc, int nSrcPitch, int nWidth, int nHeight, float nLimit_f);
 
 template<typename pixel_t>

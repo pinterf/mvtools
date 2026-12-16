@@ -276,7 +276,7 @@ PVideoFrame __stdcall MVFlowBlur::GetFrame(int n, IScriptEnvironment* env)
     // half: the input frames widened, the float work frame (with the frame properties), rounded at the end
     PVideoFrame dstHalf;
     if (half_flag) {
-      ref = ClipFnc::widen_half_frame(ref, vi_in_work, env);
+      ref = ClipFnc::widen_half_frame(ref, vi_in_work, env, cpuFlags);
       dstHalf = dst;
       dst = has_at_least_v8 ? env->NewVideoFrameP(vi_work, &dstHalf) : env->NewVideoFrame(vi_work);
     }
@@ -458,7 +458,7 @@ PVideoFrame __stdcall MVFlowBlur::GetFrame(int n, IScriptEnvironment* env)
 
     if (half_flag) {
       if (has_at_least_v8) env->copyFrameProps(dst, dstHalf);
-      ClipFnc::narrow_to_half(dstHalf, dst, vi);
+      ClipFnc::narrow_to_half(dstHalf, dst, vi, cpuFlags);
       dst = dstHalf;
     }
     ClipFnc::copy_alpha_from(dst, child, n, vi, env); // alpha of the current frame

@@ -85,9 +85,9 @@ public:
   // the float twin of a format (same layout, 32 bit float samples)
   static ::VideoInfo	float_twin (const ::VideoInfo &vi);
   // the color planes (not alpha) of a half frame widened into a new frame of vi_float, the float twin of its clip
-  static ::PVideoFrame	widen_half_frame (const ::PVideoFrame &src, const ::VideoInfo &vi_float, IScriptEnvironment *env);
+  static ::PVideoFrame	widen_half_frame (const ::PVideoFrame &src, const ::VideoInfo &vi_float, IScriptEnvironment *env, int cpuFlags);
   // the color planes of a float work frame rounded into the half frame dst of format vi
-  static void		narrow_to_half (::PVideoFrame &dst, const ::PVideoFrame &src_float, const ::VideoInfo &vi);
+  static void		narrow_to_half (::PVideoFrame &dst, const ::PVideoFrame &src_float, const ::VideoInfo &vi, int cpuFlags);
   // the host knows the 10-16 bit and float formats (Avisynth+); classic Avisynth 2.6 is 8 bit only
   static bool		host_has_high_bit_depth (IScriptEnvironment *env);
 

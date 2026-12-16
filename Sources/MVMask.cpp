@@ -228,7 +228,7 @@ PVideoFrame __stdcall MVMask::GetFrame(int n, IScriptEnvironment* env)
   PVideoFrame dstHalf;
   if (half_flag) {
     if (needSrcFrame)
-      src = ClipFnc::widen_half_frame(src, vi_work, env);
+      src = ClipFnc::widen_half_frame(src, vi_work, env, cpuFlags);
     dstHalf = dst;
     dst = has_at_least_v8 ? env->NewVideoFrameP(vi_work, &dstHalf) : env->NewVideoFrame(vi_work);
   }
@@ -464,7 +464,7 @@ PVideoFrame __stdcall MVMask::GetFrame(int n, IScriptEnvironment* env)
 
   if (half_flag) {
     if (has_at_least_v8) env->copyFrameProps(dst, dstHalf);
-    ClipFnc::narrow_to_half(dstHalf, dst, vi);
+    ClipFnc::narrow_to_half(dstHalf, dst, vi, cpuFlags);
     dst = dstHalf;
   }
   ClipFnc::copy_alpha_from(dst, child, n, vi, env);

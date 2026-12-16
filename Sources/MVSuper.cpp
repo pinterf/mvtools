@@ -258,9 +258,8 @@ PVideoFrame __stdcall MVSuper::GetFrame(int n, IScriptEnvironment* env)
       PVideoFrame to = env->NewVideoFrame(vi_float);
       for (int p = 0; p < planecount; ++p) {
         const int plane = planes[p];
-        half_to_float_plane(reinterpret_cast<float*>(to->GetWritePtr(plane)), to->GetPitch(plane),
-          reinterpret_cast<const uint16_t*>(from->GetReadPtr(plane)), from->GetPitch(plane),
-          from->GetRowSize(plane) / sizeof(uint16_t), from->GetHeight(plane));
+        get_half_to_float_plane_function(cpuFlags)(to->GetWritePtr(plane), to->GetPitch(plane),
+          from->GetReadPtr(plane), from->GetPitch(plane), from->GetRowSize(plane) / sizeof(uint16_t), from->GetHeight(plane));
       }
       return to;
     };
@@ -339,9 +338,8 @@ PVideoFrame __stdcall MVSuper::GetFrame(int n, IScriptEnvironment* env)
     // the whole super planes, the areas the levels do not cover included (as the float super leaves them)
     for (int p = 0; p < planecount; ++p) {
       const int plane = planes[p];
-      float_to_half_plane(reinterpret_cast<uint16_t*>(dstHalf->GetWritePtr(plane)), dstHalf->GetPitch(plane),
-        reinterpret_cast<const float*>(dst->GetReadPtr(plane)), dst->GetPitch(plane),
-        dstHalf->GetRowSize(plane) / sizeof(uint16_t), dstHalf->GetHeight(plane));
+      get_float_to_half_plane_function(cpuFlags)(dstHalf->GetWritePtr(plane), dstHalf->GetPitch(plane),
+        dst->GetReadPtr(plane), dst->GetPitch(plane), dstHalf->GetRowSize(plane) / sizeof(uint16_t), dstHalf->GetHeight(plane));
     }
     dst = dstHalf;
   }

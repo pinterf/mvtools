@@ -731,11 +731,6 @@ void Short2Bytes_FloatInInt32ArrayToHalf(uint16_t *pDst, int nDstPitch, const fl
   }
 }
 
-void plane_copy_half_to_float_c(uint8_t *dstp, int dstpitch, const uint8_t *srcp, int srcpitch, int width, int height)
-{
-  half_to_float_plane(reinterpret_cast<float *>(dstp), dstpitch, reinterpret_cast<const uint16_t *>(srcp), srcpitch, width, height);
-}
-
 // as LimitChanges_float_c, the source is 16 bit float (half)
 void LimitChanges_srchalf_targetfloat_c(unsigned char *pDst, int nDstPitch, const unsigned char *pSrc, int nSrcPitch, int nWidth, int nHeight, float nLimit_f)
 {

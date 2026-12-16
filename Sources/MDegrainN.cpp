@@ -727,7 +727,7 @@ MDegrainN::MDegrainN(
     pixelsize_output_shift = ilog2(pixelsize_output);
   }
   widen_flag = out16_flag || half_flag;
-  plane_copy_widen = half_flag ? plane_copy_half_to_float_c : plane_copy_8_to_16_c;
+  plane_copy_widen = half_flag ? get_half_to_float_plane_function(_cpuFlags) : plane_copy_8_to_16_c;
 
   _dst_short_pitch = ((nWidthP + 15) / 16) * 16;
   _dst_int_pitch = _dst_short_pitch;
@@ -1176,9 +1176,8 @@ static void plane_copy_8_to_16_c(uint8_t *dstp, int dstpitch, const uint8_t *src
   if (half_flag) {
     static const int planes[3] = { PLANAR_Y, PLANAR_U, PLANAR_V };
     for (int p = 0; p < planecount; p++)
-      float_to_half_plane(reinterpret_cast<uint16_t*>(dstHalf->GetWritePtr(planes[p])), dstHalf->GetPitch(planes[p]),
-        reinterpret_cast<const float*>(dst->GetReadPtr(planes[p])), dst->GetPitch(planes[p]),
-        dstHalf->GetRowSize(planes[p]) / sizeof(uint16_t), dstHalf->GetHeight(planes[p]));
+      get_float_to_half_plane_function(_cpuFlags)(dstHalf->GetWritePtr(planes[p]), dstHalf->GetPitch(planes[p]),
+        dst->GetReadPtr(planes[p]), dst->GetPitch(planes[p]), dstHalf->GetRowSize(planes[p]) / sizeof(uint16_t), dstHalf->GetHeight(planes[p]));
     dst = dstHalf;
   }
 
