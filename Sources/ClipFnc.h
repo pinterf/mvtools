@@ -81,6 +81,8 @@ public:
   static void		fill_alpha_opaque (::PVideoFrame &dst, const ::VideoInfo &vi);
   // same, the alpha source is frame n of clip; the frame is fetched only for formats with alpha
   static void		copy_alpha_from (::PVideoFrame &dst, ::PClip &clip, int n, const ::VideoInfo &vi, IScriptEnvironment *env);
+  // the host knows the 10-16 bit and float formats (Avisynth+); classic Avisynth 2.6 is 8 bit only
+  static bool		host_has_high_bit_depth (IScriptEnvironment *env);
 
 
 

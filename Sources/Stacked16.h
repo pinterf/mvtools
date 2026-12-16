@@ -24,6 +24,8 @@
 // Native 16 bit Y16, YUV420P16, YUV422P16, YUV444P16 to Y8, YV12, YV16, YV24 of double height: in each plane
 // the most significant bytes (MSB) are stacked on the top of the least significant bytes (LSB),
 // like ConvertToStacked of AviSynth+. The stacked format was the 16 bit output of the 8 bit only AviSynth.
+// On a host without the 16 bit formats (classic Avisynth 2.6) the input is the 8 bit Y8, YV12, YV16, YV24 frame of
+// double width that holds the bytes of the 16 bit frame (MVDegrainX, MDegrainN): only the declared width differs.
 class Stacked16 : public GenericVideoFilter
 {
   bool has_at_least_v8;
@@ -43,6 +45,8 @@ public:
       vi.pixel_type = VideoInfo::CS_YV16;
     else if (vi.pixel_type == VideoInfo::CS_YUV444P16)
       vi.pixel_type = VideoInfo::CS_YV24;
+    else if (vi.IsY8() || vi.IsYV12() || vi.IsYV16() || vi.IsYV24())
+      vi.width /= 2; // 16 bit content in an 8 bit frame of double width, the format stays
     else
       env->ThrowError("Stacked16: Y16, YUV420P16, YUV422P16 or YUV444P16 input is needed");
     vi.height *= 2;

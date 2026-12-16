@@ -769,7 +769,14 @@ MDegrainN::MDegrainN(
 
   //---------- end of functions
 
-  if (out16_flag) {
+  // The 16 bit output frames are declared as Y16, YUV420P16, YUV422P16, YUV444P16. A host without these formats
+  // (classic Avisynth 2.6) gets here only with lsb=true (Interface.cpp refuses out16=true there): the frames are
+  // declared as the 8 bit format of the same subsampling with double width instead. Each row then holds the bytes of
+  // the 16 bit row, chroma included, the processing writes them as before, and Stacked16 reads them as uint16_t.
+  const bool out16_as_8bit_double_width = out16_flag && !ClipFnc::host_has_high_bit_depth(env_ptr);
+  if (out16_as_8bit_double_width) // Do favour to classic Avisynth 2.6 users.
+    vi.width *= 2;
+  else if (out16_flag) {
     if (vi.IsY8())
       vi.pixel_type = VideoInfo::CS_Y16;
     else if (vi.IsYV12())
@@ -781,7 +788,7 @@ MDegrainN::MDegrainN(
   }
   // output frame format, processing size
   vi_dst_ext = vi;
-  vi_dst_ext.width = nWidthP;
+  vi_dst_ext.width = out16_as_8bit_double_width ? nWidthP * 2 : nWidthP;
   vi_dst_ext.height = nHeightP;
 }
 

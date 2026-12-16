@@ -38,6 +38,7 @@
 */
 #include "MVDegrain3.h"
 #include "MDegrainN.h"
+#include "ClipFnc.h"
 #include "Stacked16.h"
 #include "SuperParams.h"
 #include "Yuy2Planar.h"
@@ -371,6 +372,13 @@ static void check_lsb_source(const VideoInfo& vi, bool out16, const char* name, 
     env->ThrowError("%s : lsb=true needs an 8 bit Y8, YV12, YV16 or YV24 source (or use out16=true)", name);
 }
 
+// out16=true outputs Y16, YUV420P16, YUV422P16 or YUV444P16, unknown to classic Avisynth 2.6 (lsb=true works there)
+static void check_out16_host(bool out16, const char* name, IScriptEnvironment* env)
+{
+  if (out16 && !ClipFnc::host_has_high_bit_depth(env))
+    env->ThrowError("%s : out16=true needs Avisynth+ (16 bit formats), use lsb=true", name);
+}
+
 AVSValue __cdecl Create_MVDegrainX(AVSValue args, void* user_data, IScriptEnvironment* env)
 {
   int level = (int)(intptr_t)user_data;
@@ -418,6 +426,7 @@ AVSValue __cdecl Create_MVDegrainX(AVSValue args, void* user_data, IScriptEnviro
   const bool out16 = args[15 + param_index_shift].AsBool(false);
   if (lsb)
     check_lsb_source(args[0].AsClip()->GetVideoInfo(), out16, "MDegrainX", env);
+  check_out16_host(out16, "MDegrainX", env);
   if (out16 && args[0].AsClip()->GetVideoInfo().IsYUY2())
     env->ThrowError("MDegrainX : only Y8, YV12, YV16 or YV24 allowed for out16");
   const bool planar = args[12 + param_index_shift].AsBool(false);
@@ -491,6 +500,7 @@ AVSValue __cdecl Create_MDegrainN(AVSValue args, void*, IScriptEnvironment* env)
   const bool out16 = args[17].AsBool(false);
   if (lsb)
     check_lsb_source(args[0].AsClip()->GetVideoInfo(), out16, "MDegrainN", env);
+  check_out16_host(out16, "MDegrainN", env);
   if (out16 && args[0].AsClip()->GetVideoInfo().IsYUY2())
     env->ThrowError("MDegrainN : only Y8, YV12, YV16 or YV24 allowed for out16");
   const bool planar = args[12].AsBool(false);

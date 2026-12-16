@@ -1,5 +1,9 @@
 Change log
 - 2.7.50 (20261126)
+  - Fix (#72): MDegrain1-6, MDegrainN lsb=true failed on classic AviSynth 2.6 (and AviSynth+ before the high bit
+    depth formats) with "invalid pixel_type" at the first frame. Since 2.7.48: lsb=true uses the out16=true path,
+    whose 16 bit frames these hosts do not know. There the 16 bit result is held in an 8 bit frame of double width.
+    out16=true on such a host is an error at filter creation.
   - Fix (#71): MBlockFps wrote past the chroma planes (crash, heap corruption) on bad vectors (scene change) with
     blend=true when the super clip had edgepad and the frame was not covered by whole blocks.
   - Fix: MBlockFps modes 6-8: the SAD occlusion mask was skewed (rows shifted by one block per row) when the frame

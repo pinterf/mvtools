@@ -196,6 +196,17 @@ sad_t	ClipFnc::interpolate_thsad (sad_t thsad1, sad_t thsad2, int d, int tr)
 
 
 
+bool	ClipFnc::host_has_high_bit_depth (IScriptEnvironment *env)
+{
+  // Avisynth+ since interface V8 (3.5)
+  try { env->CheckVersion(8); return true; }
+  catch (const AvisynthError&) {}
+  // older Avisynth+ versions had the high bit depth formats as well, together with ConvertBits
+  return env->FunctionExists("ConvertBits");
+}
+
+
+
 bool	ClipFnc::is_ya (const ::VideoInfo &vi)
 {
   // Y and A planes, no U/V. Not IsY(), but IsYUVA().
