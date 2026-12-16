@@ -91,6 +91,10 @@ private:
   //bool needDistinctChroma; buffer usage not yet optimized like in MFlowFPS
 
   int pixelsize_super;
+  // 16 bit float (half): processed by the float code (pixelsize_super 4) from widened input frames into a float
+  // work frame (vi_work), rounded to half once; vi_in_work: the float twin of the frames read (finest)
+  bool half_flag;
+  VideoInfo vi_work, vi_in_work;
   int bits_per_pixel_super;
   int pixelsize_super_shift;
   int planecount;

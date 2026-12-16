@@ -69,6 +69,16 @@ MVFlow::MVFlow(PClip _child, PClip super, PClip _mvec, int _time256, int _mode, 
   pixelsize_super = super->GetVideoInfo().ComponentSize();
   bits_per_pixel_super = super->GetVideoInfo().BitsPerComponent();
   pixelsize_super_shift = ilog2(pixelsize_super);
+  // 16 bit float (half): the input frames are widened to float, the float code writes a float work frame that is
+  // rounded to half once at the end: the float result of the widened clips, rounded (FLOAT16_PLAN.md)
+  half_flag = super->GetVideoInfo().IsFloat16();
+  if (half_flag) {
+    pixelsize_super = sizeof(float);
+    bits_per_pixel_super = 32;
+    pixelsize_super_shift = ilog2(pixelsize_super);
+    vi_work = ClipFnc::float_twin(vi);
+    vi_in_work = ClipFnc::float_twin(finest->GetVideoInfo());
+  }
 
   planecount = ClipFnc::nbr_planes_processed(vi);
 
@@ -325,6 +335,13 @@ PVideoFrame __stdcall MVFlow::GetFrame(int n, IScriptEnvironment* env)
   {
     ref = finest->GetFrame(nref, env);//  ref for  compensation
     dst = has_at_least_v8 ? env->NewVideoFrameP(vi, &ref) : env->NewVideoFrame(vi); // frame property support
+    // half: the input frames widened, the float work frame (with the frame properties), rounded at the end
+    PVideoFrame dstHalf;
+    if (half_flag) {
+      ref = ClipFnc::widen_half_frame(ref, vi_in_work, env);
+      dstHalf = dst;
+      dst = has_at_least_v8 ? env->NewVideoFrameP(vi_work, &dstHalf) : env->NewVideoFrame(vi_work);
+    }
 
     int planes_y[4] = { PLANAR_Y, PLANAR_U, PLANAR_V, PLANAR_A };
     int planes_r[4] = { PLANAR_G, PLANAR_B, PLANAR_R, PLANAR_A };
@@ -451,6 +468,11 @@ PVideoFrame __stdcall MVFlow::GetFrame(int n, IScriptEnvironment* env)
     }
 
 
+    if (half_flag) {
+      if (has_at_least_v8) env->copyFrameProps(dst, dstHalf);
+      ClipFnc::narrow_to_half(dstHalf, dst, vi);
+      dst = dstHalf;
+    }
     ClipFnc::copy_alpha_from(dst, child, n, vi, env); // alpha of the current frame
     return dst;
   }

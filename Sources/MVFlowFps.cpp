@@ -131,6 +131,16 @@ MVFlowFps::MVFlowFps(PClip _child, PClip super, PClip _mvbw, PClip _mvfw, unsign
   pixelsize_super = super->GetVideoInfo().ComponentSize();
   bits_per_pixel_super = super->GetVideoInfo().BitsPerComponent();
   pixelsize_super_shift = ilog2(pixelsize_super);
+  // 16 bit float (half): the input frames are widened to float, the float code writes a float work frame that is
+  // rounded to half once at the end: the float result of the widened clips, rounded (FLOAT16_PLAN.md)
+  half_flag = super->GetVideoInfo().IsFloat16();
+  if (half_flag) {
+    pixelsize_super = sizeof(float);
+    bits_per_pixel_super = 32;
+    pixelsize_super_shift = ilog2(pixelsize_super);
+    vi_work = ClipFnc::float_twin(vi);
+    vi_in_work = ClipFnc::float_twin(finest->GetVideoInfo());
+  }
 
   planecount = ClipFnc::nbr_planes_processed(vi);
 
@@ -410,6 +420,14 @@ PVideoFrame __stdcall MVFlowFps::GetFrame(int n, IScriptEnvironment* env)
   PVideoFrame ref = finest->GetFrame(nright, env);//  right frame for  compensation
 
   dst = has_at_least_v8 ? env->NewVideoFrameP(vi, &src) : env->NewVideoFrame(vi); // frame property support
+  // half: the input frames widened, the float work frame (with the frame properties), rounded at the end
+  PVideoFrame dstHalf;
+  if (half_flag) {
+    src = ClipFnc::widen_half_frame(src, vi_in_work, env);
+    ref = ClipFnc::widen_half_frame(ref, vi_in_work, env);
+    dstHalf = dst;
+    dst = has_at_least_v8 ? env->NewVideoFrameP(vi_work, &dstHalf) : env->NewVideoFrame(vi_work);
+  }
 
   bool isUsableB = mvClipB.IsUsable();
   bool isUsableF = mvClipF.IsUsable();
@@ -654,7 +672,7 @@ PVideoFrame __stdcall MVFlowFps::GetFrame(int n, IScriptEnvironment* env)
       if (optDebug > 0) {
         char buf[100];
         snprintf(buf, sizeof(buf), "FlowInter mode=2");
-        DrawString(dst, vi, 0, 6, buf);
+        DrawString(dst, half_flag ? vi_work : vi, 0, 6, buf);
       }
     }
     else if (maskmode == 1) // old method without extra frames
@@ -734,7 +752,7 @@ PVideoFrame __stdcall MVFlowFps::GetFrame(int n, IScriptEnvironment* env)
       if (optDebug > 0) {
         char buf[2048];
         snprintf(buf, sizeof(buf), "FlowInter mode=1");
-        DrawString(dst, vi, 0, 6, buf);
+        DrawString(dst, half_flag ? vi_work : vi, 0, 6, buf);
       }
       PROFILE_STOP(MOTION_PROFILE_FLOWINTER);
     }
@@ -846,37 +864,42 @@ PVideoFrame __stdcall MVFlowFps::GetFrame(int n, IScriptEnvironment* env)
             }
           char buf[2048];
           snprintf(buf, sizeof(buf), "FlowInterSimple mode=0 or mode=2 not usable");
-          DrawString(dst, vi, 0, 6, buf);
+          DrawString(dst, half_flag ? vi_work : vi, 0, 6, buf);
           snprintf(buf, sizeof(buf), "sum_VXFullYB=%d sum_VXFullYF=%d", sum_VXFullYB, sum_VXFullYF);
-          DrawString(dst, vi, 0, 7, buf);
+          DrawString(dst, half_flag ? vi_work : vi, 0, 7, buf);
           snprintf(buf, sizeof(buf), "sum_VYFullYB=%d sum_VYFullYF=%d", sum_VYFullYB, sum_VYFullYF);
-          DrawString(dst, vi, 0, 8, buf);
+          DrawString(dst, half_flag ? vi_work : vi, 0, 8, buf);
           snprintf(buf, sizeof(buf), "sum_MaskFullYB=%d sum_MaskFullYF=%d", sum_MaskFullYB, sum_MaskFullYF);
-          DrawString(dst, vi, 0, 9, buf);
+          DrawString(dst, half_flag ? vi_work : vi, 0, 9, buf);
           snprintf(buf, sizeof(buf), "sum_MaskSmallBP=%d sum_MaskSmallFP=%d", sum_MaskSmallBP, sum_MaskSmallFP);
-          DrawString(dst, vi, 0, 10, buf);
+          DrawString(dst, half_flag ? vi_work : vi, 0, 10, buf);
           snprintf(buf, sizeof(buf), "sum_MaskSmallB=%d sum_MaskSmallF=%d", sum_MaskSmallB, sum_MaskSmallF);
-          DrawString(dst, vi, 0, 11, buf);
+          DrawString(dst, half_flag ? vi_work : vi, 0, 11, buf);
         }
         PROFILE_STOP(MOTION_PROFILE_FLOWINTER);
       }
       if (optDebug > 0) {
         char buf[2048];
         snprintf(buf, sizeof(buf), "FRAME %d time256=%d IsUsableB=%d IsUsableF=%d", n, time256, isUsableB ? 1 : 0, isUsableF ? 1 : 0);
-        DrawString(dst, vi, 0, 0, buf);
+        DrawString(dst, half_flag ? vi_work : vi, 0, 0, buf);
         snprintf(buf, sizeof(buf), "B: BlkCount=%d OVx=%d OVy=%d thSCD1=%d thSCD2=%d", mvClipB.GetBlkCount(), mvClipB.GetOverlapX(), mvClipB.GetOverlapY(), mvClipB.GetThSCD1(), mvClipB.GetThSCD2());
-        DrawString(dst, vi, 0, 1, buf);
+        DrawString(dst, half_flag ? vi_work : vi, 0, 1, buf);
         snprintf(buf, sizeof(buf), "F: BlkCount=%d OVx=%d OVy=%d thSCD1=%d thSCD2=%d", mvClipF.GetBlkCount(), mvClipF.GetOverlapX(), mvClipF.GetOverlapY(), mvClipF.GetThSCD1(), mvClipF.GetThSCD2());
-        DrawString(dst, vi, 0, 2, buf);
+        DrawString(dst, half_flag ? vi_work : vi, 0, 2, buf);
         snprintf(buf, sizeof(buf), "nBlkX=%d nBlkY=%d nBlkXP=%d nBlkY=%d", nBlkX, nBlkY, nBlkXP, nBlkYP);
-        DrawString(dst, vi, 0, 3, buf);
+        DrawString(dst, half_flag ? vi_work : vi, 0, 3, buf);
         snprintf(buf, sizeof(buf), "nright=%d nleft=%d", nright, nleft);
-        DrawString(dst, vi, 0, 4, buf);
+        DrawString(dst, half_flag ? vi_work : vi, 0, 4, buf);
       }
     }
 
     _RPT2(0, "MVFlowFPS GetFrame END, frame=%d id=%d\n", n, _instance_id);
     reentrancy_check = false;
+    if (half_flag) {
+      if (has_at_least_v8) env->copyFrameProps(dst, dstHalf);
+      ClipFnc::narrow_to_half(dstHalf, dst, vi);
+      dst = dstHalf;
+    }
     ClipFnc::copy_alpha_from(dst, child, time256 < 128 ? nleft : nright, vi, env); // alpha of the nearest frame
     return dst;
   }
@@ -890,6 +913,10 @@ PVideoFrame __stdcall MVFlowFps::GetFrame(int n, IScriptEnvironment* env)
     if (blend) //let's blend src with ref frames like ConvertFPS
     {
       PVideoFrame ref = child->GetFrame(nright, env);
+      if (half_flag) { // the child frames widened, as the finest frames above
+        src = ClipFnc::widen_half_frame(src, vi_work, env);
+        ref = ClipFnc::widen_half_frame(ref, vi_work, env);
+      }
       PROFILE_START(MOTION_PROFILE_FLOWINTER);
       int planes_y[4] = { PLANAR_Y, PLANAR_U, PLANAR_V, PLANAR_A };
       int planes_r[4] = { PLANAR_G, PLANAR_B, PLANAR_R, PLANAR_A };
@@ -950,11 +977,16 @@ PVideoFrame __stdcall MVFlowFps::GetFrame(int n, IScriptEnvironment* env)
       if (optDebug > 0) {
         char buf[2048];
         snprintf(buf, sizeof(buf), "BLEND %d time256=%d off=%d, nleft=%d, nright=%d, fa=%d, fb=%d, using left!", n, time256, off, nleft, nright, (int)fa, (int)fb);
-        DrawString(dst, vi, 0, 0, buf);
+        DrawString(dst, half_flag ? vi_work : vi, 0, 0, buf);
         _RPT2(0, "MVFlowFPS GetFrame END BLEND, frame=%d id=%d\n", n, _instance_id);
       }
 
       reentrancy_check = false;
+      if (half_flag) {
+        if (has_at_least_v8) env->copyFrameProps(dst, dstHalf);
+        ClipFnc::narrow_to_half(dstHalf, dst, vi);
+        dst = dstHalf;
+      }
       ClipFnc::copy_alpha_from(dst, child, time256 < 128 ? nleft : nright, vi, env); // alpha of the nearest frame
       return dst;
     }

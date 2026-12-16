@@ -18,6 +18,7 @@
 
 #include	"commonfunctions.h"
 #include	"ClipFnc.h"
+#include "float16.h"
 #include	"def.h"
 #include	"MVInterface.h"
 
@@ -192,6 +193,52 @@ sad_t	ClipFnc::interpolate_thsad (sad_t thsad1, sad_t thsad2, int d, int tr)
   }
 
   return (thsad);
+}
+
+
+
+::VideoInfo	ClipFnc::float_twin (const ::VideoInfo &vi)
+{
+  ::VideoInfo vf = vi;
+  vf.pixel_type = (vi.pixel_type & ~::VideoInfo::CS_Sample_Bits_Mask) | ::VideoInfo::CS_Sample_Bits_32;
+  return vf;
+}
+
+
+
+// the planes processed by mvtools: Y, U, V or G, B, R (alpha is copied, not processed)
+static int	color_planes (const ::VideoInfo &vi, const int *&planes)
+{
+  static const int planes_y[3] = { PLANAR_Y, PLANAR_U, PLANAR_V };
+  static const int planes_r[3] = { PLANAR_G, PLANAR_B, PLANAR_R };
+  planes = vi.IsRGB() ? planes_r : planes_y;
+  return ClipFnc::is_grey(vi) ? 1 : 3;
+}
+
+
+
+::PVideoFrame	ClipFnc::widen_half_frame (const ::PVideoFrame &src, const ::VideoInfo &vi_float, IScriptEnvironment *env)
+{
+  ::PVideoFrame dst = env->NewVideoFrame(vi_float);
+  const int *planes;
+  const int n = color_planes(vi_float, planes);
+  for (int p = 0; p < n; ++p)
+    half_to_float_plane(reinterpret_cast<float *>(dst->GetWritePtr(planes[p])), dst->GetPitch(planes[p]),
+      reinterpret_cast<const uint16_t *>(src->GetReadPtr(planes[p])), src->GetPitch(planes[p]),
+      src->GetRowSize(planes[p]) / sizeof(uint16_t), src->GetHeight(planes[p]));
+  return dst;
+}
+
+
+
+void	ClipFnc::narrow_to_half (::PVideoFrame &dst, const ::PVideoFrame &src_float, const ::VideoInfo &vi)
+{
+  const int *planes;
+  const int n = color_planes(vi, planes);
+  for (int p = 0; p < n; ++p)
+    float_to_half_plane(reinterpret_cast<uint16_t *>(dst->GetWritePtr(planes[p])), dst->GetPitch(planes[p]),
+      reinterpret_cast<const float *>(src_float->GetReadPtr(planes[p])), src_float->GetPitch(planes[p]),
+      dst->GetRowSize(planes[p]) / sizeof(uint16_t), dst->GetHeight(planes[p]));
 }
 
 

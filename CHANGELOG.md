@@ -12,9 +12,11 @@ Change log
   - MCompensate: 16 bit float (half) source and super; overlap in float, rounded to half once. Not with recursion.
   - MDegrain1-6, MDegrainN: 16 bit float (half) source and super; processed in 32 bit float (overlap, limit),
     rounded to half once.
+  - MFlow, MFlowInter, MFlowFps, MFlowBlur, MBlockFps: 16 bit float (half) source and super; the frames read are
+    widened to 32 bit float, the float code runs, the result is rounded to half once.
   - Fix: MDegrainN with 32 bit float clips and block sizes over about 45x45 (48x64, 64x48, 64x64) with overlap
     wrote past its block buffer (crash). The buffer was sized for 2 byte samples.
-  - The other filters do not take 16 bit float yet.
+  - MMask, MSCDetection, MShow, MDepan, MFinest do not take 16 bit float yet.
   - 16 bit float (half, AviSynth+ interface V15) clips are refused with an error by every filter. They report
     16 bits and 2 bytes per sample, as 16 bit integer, and were processed as such: wrong output, no error.
     avisynth.h updated to V15.

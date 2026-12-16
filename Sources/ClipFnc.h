@@ -81,6 +81,13 @@ public:
   static void		fill_alpha_opaque (::PVideoFrame &dst, const ::VideoInfo &vi);
   // same, the alpha source is frame n of clip; the frame is fetched only for formats with alpha
   static void		copy_alpha_from (::PVideoFrame &dst, ::PClip &clip, int n, const ::VideoInfo &vi, IScriptEnvironment *env);
+  // 16 bit float (half) clips processed by the 32 bit float code (FLOAT16_PLAN.md):
+  // the float twin of a format (same layout, 32 bit float samples)
+  static ::VideoInfo	float_twin (const ::VideoInfo &vi);
+  // the color planes (not alpha) of a half frame widened into a new frame of vi_float, the float twin of its clip
+  static ::PVideoFrame	widen_half_frame (const ::PVideoFrame &src, const ::VideoInfo &vi_float, IScriptEnvironment *env);
+  // the color planes of a float work frame rounded into the half frame dst of format vi
+  static void		narrow_to_half (::PVideoFrame &dst, const ::PVideoFrame &src_float, const ::VideoInfo &vi);
   // the host knows the 10-16 bit and float formats (Avisynth+); classic Avisynth 2.6 is 8 bit only
   static bool		host_has_high_bit_depth (IScriptEnvironment *env);
 

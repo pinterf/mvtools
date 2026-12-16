@@ -109,6 +109,16 @@ MVBlockFps::MVBlockFps(
   pixelsize_super = super->GetVideoInfo().ComponentSize();
   bits_per_pixel_super = super->GetVideoInfo().BitsPerComponent();
   pixelsize_super_shift = ilog2(pixelsize_super);
+  // 16 bit float (half): the input frames are widened to float, the float code writes a float work frame that is
+  // rounded to half once at the end: the float result of the widened clips, rounded (FLOAT16_PLAN.md)
+  half_flag = super->GetVideoInfo().IsFloat16();
+  if (half_flag) {
+    pixelsize_super = sizeof(float);
+    bits_per_pixel_super = 32;
+    pixelsize_super_shift = ilog2(pixelsize_super);
+    vi_work = ClipFnc::float_twin(vi);
+    vi_in_work = ClipFnc::float_twin(super->GetVideoInfo());
+  }
 
   planecount = ClipFnc::nbr_planes_processed(vi);
 
@@ -167,7 +177,7 @@ MVBlockFps::MVBlockFps(
     }
     nWidthE = edge_ext ? grid_w : nWidth;
     nHeightE = edge_ext ? grid_h : nHeight;
-    vi_dst_ext = vi;
+    vi_dst_ext = half_flag ? vi_work : vi;
     vi_dst_ext.width = nWidthE;
     vi_dst_ext.height = nHeightE;
   }
@@ -656,6 +666,14 @@ PVideoFrame __stdcall MVBlockFps::GetFrame(int n, IScriptEnvironment* env)
   PVideoFrame ref = super->GetFrame(nright, env);//  ref for backward compensation
 
   dst = has_at_least_v8 ? env->NewVideoFrameP(vi, &src) : env->NewVideoFrame(vi); // frame property support
+  // half: the input frames widened, the float work frame (with the frame properties), rounded at the end
+  PVideoFrame dstHalf;
+  if (half_flag) {
+    src = ClipFnc::widen_half_frame(src, vi_in_work, env);
+    ref = ClipFnc::widen_half_frame(ref, vi_in_work, env);
+    dstHalf = dst;
+    dst = has_at_least_v8 ? env->NewVideoFrameP(vi_work, &dstHalf) : env->NewVideoFrame(vi_work);
+  }
 
   bool needProcessPlanes[3] = { true, !!(nSuperModeYUV & UPLANE) && !isGrey, !!(nSuperModeYUV & VPLANE) && !isGrey};
 
@@ -1191,6 +1209,11 @@ PVideoFrame __stdcall MVBlockFps::GetFrame(int n, IScriptEnvironment* env)
     if (edge_ext)
       crop_frame_into(dst, dstExt, nWidth, nHeight, isGrey ? 1 : 3, nLogxRatioUVs[1], nLogyRatioUVs[1], pixelsize_super, env);
 
+    if (half_flag) {
+      if (has_at_least_v8) env->copyFrameProps(dst, dstHalf);
+      ClipFnc::narrow_to_half(dstHalf, dst, vi);
+      dst = dstHalf;
+    }
     ClipFnc::copy_alpha_from(dst, child, time256 < 128 ? nleft : nright, vi, env); // alpha of the nearest frame
     return dst;
   }
@@ -1203,6 +1226,10 @@ PVideoFrame __stdcall MVBlockFps::GetFrame(int n, IScriptEnvironment* env)
     if (blend) //let's blend src with ref frames like ConvertFPS
     {
       PVideoFrame ref = child->GetFrame(nright, env);
+      if (half_flag) { // the child frames widened, as the finest frames above
+        src = ClipFnc::widen_half_frame(src, vi_work, env);
+        ref = ClipFnc::widen_half_frame(ref, vi_work, env);
+      }
       PROFILE_START(MOTION_PROFILE_FLOWINTER);
       int planes_y[4] = { PLANAR_Y, PLANAR_U, PLANAR_V, PLANAR_A };
       int planes_r[4] = { PLANAR_G, PLANAR_B, PLANAR_R, PLANAR_A };
@@ -1246,6 +1273,11 @@ PVideoFrame __stdcall MVBlockFps::GetFrame(int n, IScriptEnvironment* env)
       }
       PROFILE_STOP(MOTION_PROFILE_FLOWINTER);
 
+      if (half_flag) {
+        if (has_at_least_v8) env->copyFrameProps(dst, dstHalf);
+        ClipFnc::narrow_to_half(dstHalf, dst, vi);
+        dst = dstHalf;
+      }
       ClipFnc::copy_alpha_from(dst, child, time256 < 128 ? nleft : nright, vi, env); // alpha of the nearest frame
       return dst;
     }

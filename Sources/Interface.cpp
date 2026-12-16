@@ -275,7 +275,6 @@ AVSValue __cdecl Create_MVDepan(AVSValue args, void*, IScriptEnvironment* env) /
 
 AVSValue __cdecl Create_MVFlow(AVSValue args, void*, IScriptEnvironment* env)
 {
-  refuse_half_clips(args, "MFlow", env);
   double time = args[3].AsFloat(100.0);
   if (time < 0 || time>100)
   {
@@ -301,7 +300,6 @@ AVSValue __cdecl Create_MVFlow(AVSValue args, void*, IScriptEnvironment* env)
 
 AVSValue __cdecl Create_MVFlowInter(AVSValue args, void*, IScriptEnvironment* env)
 {
-  refuse_half_clips(args, "MFlowInter", env);
   double time = args[4].AsFloat(50.0);
   if (time < 0 || time>100)
   {
@@ -331,7 +329,6 @@ AVSValue __cdecl Create_MVFlowInter(AVSValue args, void*, IScriptEnvironment* en
 
 AVSValue __cdecl Create_MVFlowFps(AVSValue args, void*, IScriptEnvironment* env)
 {
-  refuse_half_clips(args, "MFlowFps", env);
   double ml = args[7].AsFloat(100);
   if (ml <= 0)
   {
@@ -359,7 +356,6 @@ AVSValue __cdecl Create_MVFlowFps(AVSValue args, void*, IScriptEnvironment* env)
 
 AVSValue __cdecl Create_MVFlowBlur(AVSValue args, void*, IScriptEnvironment* env)
 {
-  refuse_half_clips(args, "MFlowBlur", env);
   double time = args[4].AsFloat(50.0);
   if (time < 0 || time>200)
   {
@@ -639,7 +635,6 @@ AVSValue __cdecl Create_MVRecalculate(AVSValue args, void*, IScriptEnvironment* 
 
 AVSValue __cdecl Create_MVBlockFps(AVSValue args, void*, IScriptEnvironment* env)
 {
-  refuse_half_clips(args, "MBlockFps", env);
   const bool planar = args[12].AsBool(false);
   return yuy2_wrapped(args[0].AsClip(), planar, env, [&](const PClip& source) -> PClip {
   return new MVBlockFps(
