@@ -155,3 +155,39 @@ OverlapsFunction* get_overlaps_half_neon(int blockWidth, int blockHeight)
   auto it = func.find(make_tuple(blockWidth, blockHeight));
   return it != func.end() ? it->second : nullptr;
 }
+
+// As LimitChanges_float_c / LimitChanges_srchalf_targetfloat_c: clamp(n, lo, hi) = (n > hi ? hi : n), then
+// (n < lo ? lo : n), by compare and select (vminq / vminnmq would differ for NaN)
+template<class L>
+static void LimitChanges_float_neon(unsigned char *pDst, int nDstPitch, const unsigned char *pSrc, int nSrcPitch, const int nWidth, int nHeight, float nLimit_f)
+{
+  const float32x4_t lim = vdupq_n_f32(nLimit_f);
+  for (int h = 0; h < nHeight; h++)
+  {
+    float *dst = reinterpret_cast<float *>(pDst);
+    int i = 0;
+    for (; i + 4 <= nWidth; i += 4) {
+      const float32x4_t s = L::load4(pSrc, i);
+      const float32x4_t hi = vaddq_f32(s, lim);
+      const float32x4_t lo = vsubq_f32(s, lim);
+      float32x4_t n = vld1q_f32(dst + i);
+      n = vbslq_f32(vcgtq_f32(n, hi), hi, n);
+      n = vbslq_f32(vcltq_f32(n, lo), lo, n);
+      vst1q_f32(dst + i, n);
+    }
+    for (; i < nWidth; i++) {
+      const float s = L::load1(pSrc, i);
+      const float lo = s - nLimit_f, hi = s + nLimit_f;
+      float n = dst[i];
+      n = n > hi ? hi : n;
+      dst[i] = n < lo ? lo : n;
+    }
+    pDst += nDstPitch;
+    pSrc += nSrcPitch;
+  }
+}
+
+LimitFunction_t* get_limit_float_neon(bool half)
+{
+  return half ? LimitChanges_float_neon<LoadHalfN> : LimitChanges_float_neon<LoadFloatN>;
+}

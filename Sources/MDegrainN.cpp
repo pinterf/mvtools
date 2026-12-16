@@ -845,6 +845,11 @@ MDegrainN::MDegrainN(
     else
       LimitFunction = LimitChanges_float_c;
   }
+  // 32 bit float and 16 bit float (half) sources: the SIMD limit (MDegrain_float.h)
+  if (half_flag || (pixelsize_super == 4 && !out16_flag)) {
+    if (LimitFunction_t *f = get_limit_float_simd(half_flag, _cpuFlags))
+      LimitFunction = f;
+  }
 
   //---------- end of functions
 

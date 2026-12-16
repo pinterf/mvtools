@@ -59,3 +59,17 @@ OverlapsFunction* get_overlaps_half_simd(int blockWidth, int blockHeight, int cp
   (void)blockWidth; (void)blockHeight; (void)cpuFlags;
   return nullptr;
 }
+
+LimitFunction_t* get_limit_float_simd(bool half, int cpuFlags)
+{
+#ifdef INTEL_INTRINSICS
+  if ((cpuFlags & CPUF_AVX2) && (!half || (cpuFlags & CPUF_F16C)))
+    return get_limit_float_avx2(half);
+#endif
+#ifdef NEON_INTRINSICS
+  if (cpuFlags & CPUF_ARM_NEON)
+    return get_limit_float_neon(half);
+#endif
+  (void)half; (void)cpuFlags;
+  return nullptr;
+}

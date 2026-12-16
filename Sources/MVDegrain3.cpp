@@ -571,6 +571,11 @@ MVDegrainX::MVDegrainX(
     else
       LimitFunction = LimitChanges_float_c;
   }
+  // 32 bit float and 16 bit float (half) sources: the SIMD limit (MDegrain_float.h)
+  if (half_flag || (pixelsize_super == 4 && !out16_flag)) {
+    if (LimitFunction_t *f = get_limit_float_simd(half_flag, cpuFlags))
+      LimitFunction = f;
+  }
 
 
   // The 16 bit output frames are declared as Y16, YUV420P16, YUV422P16, YUV444P16. A host without these formats

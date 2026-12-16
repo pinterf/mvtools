@@ -203,3 +203,44 @@ static OverlapsFunction* get_overlaps_avx2(int blockWidth, int blockHeight, bool
 
 OverlapsFunction* get_overlaps_float_avx2(int blockWidth, int blockHeight) { return get_overlaps_avx2(blockWidth, blockHeight, false); }
 OverlapsFunction* get_overlaps_half_avx2(int blockWidth, int blockHeight) { return get_overlaps_avx2(blockWidth, blockHeight, true); }
+
+// As LimitChanges_float_c / LimitChanges_srchalf_targetfloat_c: dst = clamp(dst, src - limit, src + limit) with
+// clamp(n, lo, hi): n = n > hi ? hi : n; n < lo ? lo : n. minps(hi, n) is (hi < n ? hi : n): the same for NaN and
+// for equal values (-0 / +0) as the ternary, maxps(lo, n) likewise.
+template<class L>
+MV_TARGET_F16C
+static void LimitChanges_float_avx2(unsigned char *pDst, int nDstPitch, const unsigned char *pSrc, int nSrcPitch, const int nWidth, int nHeight, float nLimit_f)
+{
+  const __m256 lim8 = _mm256_set1_ps(nLimit_f);
+  const __m128 lim4 = _mm_set1_ps(nLimit_f);
+  for (int h = 0; h < nHeight; h++)
+  {
+    float *dst = reinterpret_cast<float *>(pDst);
+    int i = 0;
+    for (; i + 8 <= nWidth; i += 8) {
+      const __m256 s = L::load8(pSrc, i);
+      const __m256 n = _mm256_min_ps(_mm256_add_ps(s, lim8), _mm256_loadu_ps(dst + i));
+      _mm256_storeu_ps(dst + i, _mm256_max_ps(_mm256_sub_ps(s, lim8), n));
+    }
+    if (i + 4 <= nWidth) {
+      const __m128 s = L::load4(pSrc, i);
+      const __m128 n = _mm_min_ps(_mm_add_ps(s, lim4), _mm_loadu_ps(dst + i));
+      _mm_storeu_ps(dst + i, _mm_max_ps(_mm_sub_ps(s, lim4), n));
+      i += 4;
+    }
+    for (; i < nWidth; i++) {
+      const float s = L::load1(pSrc, i);
+      const float lo = s - nLimit_f, hi = s + nLimit_f;
+      float n = dst[i];
+      n = n > hi ? hi : n;
+      dst[i] = n < lo ? lo : n;
+    }
+    pDst += nDstPitch;
+    pSrc += nSrcPitch;
+  }
+}
+
+LimitFunction_t* get_limit_float_avx2(bool half)
+{
+  return half ? LimitChanges_float_avx2<LoadHalf> : LimitChanges_float_avx2<LoadFloat>;
+}

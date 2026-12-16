@@ -27,6 +27,9 @@ DegrainNFloatFunction* get_degrainN_float_simd(int blockWidth, int blockHeight, 
 OverlapsFunction* get_overlaps_float_simd(int blockWidth, int blockHeight, int cpuFlags); // float source
 // half source, float accumulator (MCompensate): as Overlaps_half_C
 OverlapsFunction* get_overlaps_half_simd(int blockWidth, int blockHeight, int cpuFlags);
+// the limit (MDegrain limit < 255) of the float result against the float or half source: as LimitChanges_float_c,
+// LimitChanges_srchalf_targetfloat_c
+LimitFunction_t* get_limit_float_simd(bool half, int cpuFlags);
 
 #ifdef INTEL_INTRINSICS
 // MDegrain_float_avx2.cpp; half needs F16C too
@@ -34,12 +37,14 @@ Denoise1to6Function* get_degrain1to6_float_avx2(int level, bool half);
 DegrainNFloatFunction* get_degrainN_float_avx2(int blockWidth, int blockHeight, bool half);
 OverlapsFunction* get_overlaps_float_avx2(int blockWidth, int blockHeight);
 OverlapsFunction* get_overlaps_half_avx2(int blockWidth, int blockHeight);
+LimitFunction_t* get_limit_float_avx2(bool half);
 #endif
 #ifdef NEON_INTRINSICS
 // MDegrain_float_neon.cpp (float overlaps: Overlaps_float_neon, already in the table)
 Denoise1to6Function* get_degrain1to6_float_neon(int level, bool half);
 DegrainNFloatFunction* get_degrainN_half_neon(int blockWidth, int blockHeight);
 OverlapsFunction* get_overlaps_half_neon(int blockWidth, int blockHeight);
+LimitFunction_t* get_limit_float_neon(bool half);
 #endif
 
 #endif
