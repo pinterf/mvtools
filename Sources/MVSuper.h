@@ -130,6 +130,13 @@ protected:
 
   bool           _mt_flag; // PF maybe 2.6.0.5
 
+  // 16 bit float (half) source: computed in 32 bit float frames of these formats (the float twins of the
+  // source, the pelclip and the super), the super rounded to half once at the end
+  bool           half_source;
+  VideoInfo      vi_src_work;
+  VideoInfo      vi_pel_work;
+  VideoInfo      vi_work;
+
 public:
 
   MVSuper(

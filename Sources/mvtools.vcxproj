@@ -1739,6 +1739,7 @@
     <ClInclude Include="MVRecalculate.h" />
     <ClInclude Include="MVSCDetection.h" />
     <ClInclude Include="MVShow.h" />
+    <ClInclude Include="float16.h" />
     <ClInclude Include="MVSuper.h" />
     <ClInclude Include="overlap.h" />
     <ClInclude Include="PlaneExtend.h" />

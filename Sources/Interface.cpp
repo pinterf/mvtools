@@ -74,7 +74,7 @@ static AVSValue yuy2_wrapped(const PClip& source, bool planar, IScriptEnvironmen
 
 // 16 bit float (half, AviSynth+ V15) clips: BitsPerComponent() 16 and ComponentSize() 2 as 16 bit integer, the filters
 // would process them as 16 bit integer. Refused until they have half code (FLOAT16_PLAN.md). Every clip argument is
-// checked: source, super, pelclip, mask and tclip / cclip; vector clips are never half.
+// checked: source, super, mask and tclip / cclip; vector clips are never half. MSuper takes half (float work frame).
 static void refuse_half_clips(const AVSValue& args, const char* name, IScriptEnvironment* env)
 {
   for (int i = 0; i < args.ArraySize(); i++)
@@ -666,7 +666,6 @@ AVSValue __cdecl Create_MVBlockFps(AVSValue args, void*, IScriptEnvironment* env
 
 AVSValue __cdecl Create_MVSuper(AVSValue args, void*, IScriptEnvironment* env)
 {
-  refuse_half_clips(args, "MSuper", env);
   // YUY2: the super clip is made from YV16 (Yuy2Planar.h) and stays YV16, flagged for MShow
   const bool planar = args[10].AsBool(false);
   return new MVSuper(

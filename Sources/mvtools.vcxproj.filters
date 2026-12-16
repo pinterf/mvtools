@@ -198,6 +198,9 @@
     <ClInclude Include="MVShow.h">
       <Filter>Filters</Filter>
     </ClInclude>
+    <ClInclude Include="float16.h">
+      <Filter>Include</Filter>
+    </ClInclude>
     <ClInclude Include="MVSuper.h">
       <Filter>Filters</Filter>
     </ClInclude>
