@@ -19,6 +19,7 @@
 
 #include "ClipFnc.h"
 #include "float16.h"
+#include "MDegrain_float.h"
 #include "Interpolation.h"
 #include "MVDegrain3.h"
 #include "MVDegrain3_avx2.h"
@@ -502,11 +503,21 @@ MVDegrainX::MVDegrainX(
 
   OVERSLUMA32 = get_overlaps_function(nBlkSizeX, nBlkSizeY, sizeof(float), arch);
   OVERSCHROMA32 = get_overlaps_function(nBlkSizeX >> nLogxRatioUV_super, nBlkSizeY >> nLogyRatioUV_super, sizeof(float), arch);
+  // the float overlap accumulation (float sources, and the float block buffer of half sources): AVX2
+  if (OverlapsFunction *f = get_overlaps_float_simd(nBlkSizeX, nBlkSizeY, cpuFlags))
+    OVERSLUMA32 = f;
+  if (OverlapsFunction *f = get_overlaps_float_simd(nBlkSizeX >> nLogxRatioUV_super, nBlkSizeY >> nLogyRatioUV_super, cpuFlags))
+    OVERSCHROMA32 = f;
 
   DEGRAINLUMA = get_denoise123_function(nBlkSizeX, nBlkSizeY, bits_per_pixel_super, out16_flag, level, arch);
   DEGRAINCHROMA = get_denoise123_function(nBlkSizeX >> nLogxRatioUV_super, nBlkSizeY >> nLogyRatioUV_super, bits_per_pixel_super, out16_flag, level, arch);
   if (half_flag) // any block size: the C kernel takes the size as a parameter
     DEGRAINLUMA = DEGRAINCHROMA = get_denoise123_function_half(level);
+  // 32 bit float and 16 bit float (half) sources: the SIMD kernels when the CPU has them (MDegrain_float.h)
+  if (half_flag || pixelsize_super == 4) {
+    if (Denoise1to6Function *simd = get_degrain1to6_float_simd(level, half_flag, cpuFlags))
+      DEGRAINLUMA = DEGRAINCHROMA = simd;
+  }
   if ((nBlkSizeX & ((1 << nLogxRatioUV_super) - 1)) || (nBlkSizeY & ((1 << nLogyRatioUV_super) - 1)))
     env_ptr->ThrowError("MDegrain%d : block size %dx%d is not a multiple of the chroma subsampling (%dx%d)", level, nBlkSizeX, nBlkSizeY, 1 << nLogxRatioUV_super, 1 << nLogyRatioUV_super);
   if (!OVERSLUMA)

@@ -80,6 +80,12 @@
     <ClCompile Include="MVShow.cpp">
       <Filter>Filters</Filter>
     </ClCompile>
+    <ClCompile Include="MDegrain_float.cpp">
+      <Filter>Filters</Filter>
+    </ClCompile>
+    <ClCompile Include="MDegrain_float_avx2.cpp">
+      <Filter>Filters</Filter>
+    </ClCompile>
     <ClCompile Include="float16.cpp">
       <Filter>Filters</Filter>
     </ClCompile>
@@ -205,6 +211,9 @@
       <Filter>Filters</Filter>
     </ClInclude>
     <ClInclude Include="float16.h">
+      <Filter>Include</Filter>
+    </ClInclude>
+    <ClInclude Include="MDegrain_float.h">
       <Filter>Include</Filter>
     </ClInclude>
     <ClInclude Include="MVSuper.h">

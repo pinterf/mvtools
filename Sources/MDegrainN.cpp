@@ -2,6 +2,7 @@
 
 #include "ClipFnc.h"
 #include "float16.h"
+#include "MDegrain_float.h"
 #include "CopyCode.h"
 #include	"def.h"
 #include	"MDegrainN.h"
@@ -783,12 +784,24 @@ MDegrainN::MDegrainN(
 
   _oversluma32_ptr = get_overlaps_function(nBlkSizeX, nBlkSizeY, sizeof(float), arch);
   _overschroma32_ptr = get_overlaps_function(nBlkSizeX >> nLogxRatioUV_super, nBlkSizeY >> nLogyRatioUV_super, sizeof(float), arch);
+  // the float overlap accumulation (float sources, and the float block buffer of half sources): AVX2
+  if (OverlapsFunction *f = get_overlaps_float_simd(nBlkSizeX, nBlkSizeY, _cpuFlags))
+    _oversluma32_ptr = f;
+  if (OverlapsFunction *f = get_overlaps_float_simd(nBlkSizeX >> nLogxRatioUV_super, nBlkSizeY >> nLogyRatioUV_super, _cpuFlags))
+    _overschroma32_ptr = f;
 
   _degrainluma_ptr = get_denoiseN_function(nBlkSizeX, nBlkSizeY, bits_per_pixel_super, out16_flag, arch);
   _degrainchroma_ptr = get_denoiseN_function(nBlkSizeX / xRatioUV_super, nBlkSizeY / yRatioUV_super, bits_per_pixel_super, out16_flag, arch);
   if (half_flag) {
     _degrainluma_ptr = get_denoiseN_function_half(nBlkSizeX, nBlkSizeY);
     _degrainchroma_ptr = get_denoiseN_function_half(nBlkSizeX / xRatioUV_super, nBlkSizeY / yRatioUV_super);
+  }
+  // 32 bit float and 16 bit float (half) sources: the SIMD kernels when the CPU has them (MDegrain_float.h)
+  if (half_flag || pixelsize_super == 4) {
+    if (DegrainNFloatFunction *f = get_degrainN_float_simd(nBlkSizeX, nBlkSizeY, half_flag, _cpuFlags))
+      _degrainluma_ptr = f;
+    if (DegrainNFloatFunction *f = get_degrainN_float_simd(nBlkSizeX / xRatioUV_super, nBlkSizeY / yRatioUV_super, half_flag, _cpuFlags))
+      _degrainchroma_ptr = f;
   }
 
   if (nBlkSizeX % xRatioUV_super || nBlkSizeY % yRatioUV_super)
