@@ -35,7 +35,8 @@ public:
   PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment* env) override;
 
   int __stdcall SetCacheHints(int cachehints, int frame_range) override {
-    return cachehints == CACHE_GET_MTMODE ? MT_MULTI_INSTANCE : 0;
+    // recursion: each frame depends on the previous result, one instance for all threads
+    return cachehints == CACHE_GET_MTMODE ? (recursion > 0 ? MT_SERIALIZED : MT_MULTI_INSTANCE) : 0;
   }
 
 private:
@@ -60,6 +61,8 @@ private:
   MvClipArray    _mv_clip_arr;
   bool scBehavior;
   int recursion;
+  // recursion: pLoop holds the previous result as a padded super (level 0); false until the first frame wrote it
+  bool loop_valid;
   bool half_super; // 16 bit float (half) source and super: 2 byte copies, half overlap functions and store
   bool fields;
   PClip super;

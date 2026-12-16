@@ -1,5 +1,9 @@
 Change log
 - 2.7.50 (20261126)
+  - Fix: MCompensate recursion had no effect at the default time=100: the blend used the time weight instead of
+    the recursion weight (since 2.7.0.22). Also: the loop frame was used uninitialized (nondeterministic output)
+    and never padded, a scene change copied it shifted, a super of another bit depth than the vectors was blended
+    in the vectors' sample size. MT mode with recursion: MT_SERIALIZED (each frame depends on the previous one).
   - Fix: MShow with a super clip of another bit depth than the vectors' source (e.g. float super, 8 bit vectors):
     only part of the frame was copied, the vectors were drawn in the vectors' sample size, the tolerance was
     scaled by the super's bit depth. Now copy and drawing follow the super clip (float too), the tolerance the vectors.

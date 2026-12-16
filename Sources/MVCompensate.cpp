@@ -121,6 +121,7 @@ MVCompensate::MVCompensate(
 
   scBehavior = sc;
   recursion = std::max(0, std::min(256, int(_recursionPercent / 100 * 256))); // convert to int scaled 0 to 256
+  loop_valid = false;
   fields = _fields;
 
   if (_time100 < 0 || _time100 > 100)
@@ -218,7 +219,8 @@ MVCompensate::MVCompensate(
     env_ptr->ThrowError("MCompensate : source and super clip video format is different!");
 
   // the super planes are built for the layout size: the frame plus the MSuper edgepad extension (SuperParams.h)
-  pRefGOF = new MVGroupOfFrames(nSuperLevels, params.LayoutWidth(), params.LayoutHeight(), nSuperPel, nSuperHPad, nSuperVPad, nSuperModeYUV, cpuFlags, xRatioUVs[1], yRatioUVs[1], pixelsize_super, bits_per_pixel_super, mt_flag);
+  // the real size: recursion pads the loop frame from the real area, as MSuper (edgepad)
+  pRefGOF = new MVGroupOfFrames(nSuperLevels, params.LayoutWidth(), params.LayoutHeight(), nSuperPel, nSuperHPad, nSuperVPad, nSuperModeYUV, cpuFlags, xRatioUVs[1], yRatioUVs[1], pixelsize_super, bits_per_pixel_super, mt_flag, params.nWidth, params.nHeight);
   pSrcGOF = new MVGroupOfFrames(nSuperLevels, params.LayoutWidth(), params.LayoutHeight(), nSuperPel, nSuperHPad, nSuperVPad, nSuperModeYUV, cpuFlags, xRatioUVs[1], yRatioUVs[1], pixelsize_super, bits_per_pixel_super, mt_flag);
   nSuperWidth = super->GetVideoInfo().width;
   nSuperHeight = super->GetVideoInfo().height;
@@ -387,13 +389,20 @@ PVideoFrame __stdcall MVCompensate::GetFrame(int n, IScriptEnvironment* env_ptr)
 
     if (recursion > 0)
     {
+      // The reference of the compensation: recursion/256 of the previous result + the rest of the reference frame.
+      // Blend weight t is of the second (ref) frame. Before the first result: the reference frame itself.
+      const int t256 = 256 - recursion;
       for (int i = 0; i < planecount; i++) {
-        if (pixelsize == 1)
-          Blend<uint8_t>(pLoop[i], pLoop[i], pRef[i], nSuperHeight >> nLogyRatioUVs[i], nSuperWidth >> nLogxRatioUVs[i], nLoopPitches[i], nLoopPitches[i], nRefPitches[i], time256, cpuFlags);
-        else if (pixelsize == 2)
-          Blend<uint16_t>(pLoop[i], pLoop[i], pRef[i], nSuperHeight >> nLogyRatioUVs[i], nSuperWidth >> nLogxRatioUVs[i], nLoopPitches[i], nLoopPitches[i], nRefPitches[i], time256, cpuFlags);
-        else // pixelsize == 4
-          Blend<float>(pLoop[i], pLoop[i], pRef[i], nSuperHeight >> nLogyRatioUVs[i], nSuperWidth >> nLogxRatioUVs[i], nLoopPitches[i], nLoopPitches[i], nRefPitches[i], time256, cpuFlags);
+        const int h = nSuperHeight >> nLogyRatioUVs[i];
+        const int w = nSuperWidth >> nLogxRatioUVs[i];
+        if (!loop_valid)
+          env_ptr->BitBlt(pLoop[i], nLoopPitches[i], pRef[i], nRefPitches[i], w << pixelsize_super_shift, h);
+        else if (pixelsize_super == 1)
+          Blend<uint8_t>(pLoop[i], pLoop[i], pRef[i], h, w, nLoopPitches[i], nLoopPitches[i], nRefPitches[i], t256, cpuFlags);
+        else if (pixelsize_super == 2)
+          Blend<uint16_t>(pLoop[i], pLoop[i], pRef[i], h, w, nLoopPitches[i], nLoopPitches[i], nRefPitches[i], t256, cpuFlags);
+        else
+          Blend<float>(pLoop[i], pLoop[i], pRef[i], h, w, nLoopPitches[i], nLoopPitches[i], nRefPitches[i], t256, cpuFlags);
       }
       pRefGOF->Update(YUVPLANES, (BYTE*)pLoop[0], nLoopPitches[0], (BYTE*)pLoop[1], nLoopPitches[1], (BYTE*)pLoop[2], nLoopPitches[2]);
     }
@@ -554,6 +563,10 @@ PVideoFrame __stdcall MVCompensate::GetFrame(int n, IScriptEnvironment* env_ptr)
         if (pLoop[i])
           env_ptr->BitBlt(pLoop[i] + nOffset[i], nLoopPitches[i], pDst[i], nDstPitches[i], (nWidthP >> nLogxRatioUVs[i]) << pixelsize_super_shift, nHeightP >> nLogyRatioUVs[i]);
       }
+      // padded as a super: the vectors of the next frame may point into the padding
+      pRefGOF->Update(YUVPLANES, (BYTE*)pLoop[0], nLoopPitches[0], (BYTE*)pLoop[1], nLoopPitches[1], (BYTE*)pLoop[2], nLoopPitches[2]);
+      pRefGOF->Pad(YUVPLANES); // the planes of the super (the GOF's mode)
+      loop_valid = true;
     }
 
     if (edge_ext)
@@ -595,10 +608,12 @@ PVideoFrame __stdcall MVCompensate::GetFrame(int n, IScriptEnvironment* env_ptr)
 
     if (recursion > 0)
     {
+      // the output frame as the previous result: its whole super frame, padded
       for (int i = 0; i < planecount; i++) {
         if (pLoop[i])
-          env_ptr->BitBlt(pLoop[i], nLoopPitches[i], pSrc[i], nSrcPitches[i], (nWidth >> nLogxRatioUVs[i]) << pixelsize_super_shift, nHeight >> nLogyRatioUVs[i]);
+          env_ptr->BitBlt(pLoop[i], nLoopPitches[i], pSrc[i], nSrcPitches[i], (nSuperWidth >> nLogxRatioUVs[i]) << pixelsize_super_shift, nSuperHeight >> nLogyRatioUVs[i]);
       }
+      loop_valid = true;
     }
   }
 
