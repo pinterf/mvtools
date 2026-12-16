@@ -159,28 +159,28 @@ DegrainNFloatFunction* get_degrainN_float_avx2(int blockWidth, int blockHeight, 
   return it != func.end() ? it->second : nullptr;
 }
 
-// As Overlaps_float_C: dst += src * (win * (1/2048))
-template<int blockWidth, int blockHeight>
+// As Overlaps_float_C (float source) and Overlaps_half_C (half source): dst += src * (win * (1/2048))
+template<class L, int blockWidth, int blockHeight>
+MV_TARGET_F16C
 static void Overlaps_float_avx2(uint16_t *pDst0, int nDstPitch, const unsigned char *pSrc, int nSrcPitch, short *pWin, int nWinPitch)
 {
   float *pDst = reinterpret_cast<float *>(pDst0);
   const float scale = 1.0f / 2048.0f;
   for (int j = 0; j < blockHeight; j++)
   {
-    const float *src = reinterpret_cast<const float *>(pSrc);
     int i = 0;
     for (; i + 8 <= blockWidth; i += 8) {
       const __m256 win = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi16_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i *>(pWin + i)))), _mm256_set1_ps(scale));
-      _mm256_storeu_ps(pDst + i, _mm256_add_ps(_mm256_loadu_ps(pDst + i), _mm256_mul_ps(_mm256_loadu_ps(src + i), win)));
+      _mm256_storeu_ps(pDst + i, _mm256_add_ps(_mm256_loadu_ps(pDst + i), _mm256_mul_ps(L::load8(pSrc, i), win)));
     }
     if constexpr (blockWidth % 8 >= 4) {
       const __m128 win = _mm_mul_ps(_mm_cvtepi32_ps(_mm_cvtepi16_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(pWin + i)))), _mm_set1_ps(scale));
-      _mm_storeu_ps(pDst + i, _mm_add_ps(_mm_loadu_ps(pDst + i), _mm_mul_ps(_mm_loadu_ps(src + i), win)));
+      _mm_storeu_ps(pDst + i, _mm_add_ps(_mm_loadu_ps(pDst + i), _mm_mul_ps(L::load4(pSrc, i), win)));
       i += 4;
     }
     for (; i < blockWidth; i++) {
       const float win = pWin[i] * scale;
-      pDst[i] = pDst[i] + src[i] * win;
+      pDst[i] = pDst[i] + L::load1(pSrc, i) * win;
     }
     pDst += nDstPitch;
     pSrc += nSrcPitch;
@@ -188,13 +188,18 @@ static void Overlaps_float_avx2(uint16_t *pDst0, int nDstPitch, const unsigned c
   }
 }
 
-OverlapsFunction* get_overlaps_float_avx2(int blockWidth, int blockHeight)
+static OverlapsFunction* get_overlaps_avx2(int blockWidth, int blockHeight, bool half)
 {
-  std::map<std::tuple<int, int>, OverlapsFunction*> func;
+  std::map<std::tuple<int, int, bool>, OverlapsFunction*> func;
   using std::make_tuple;
-#define MAKE_FN(x, y) func[make_tuple(x, y)] = Overlaps_float_avx2<x, y>;
+#define MAKE_FN(x, y) \
+  func[make_tuple(x, y, false)] = Overlaps_float_avx2<LoadFloat, x, y>; \
+  func[make_tuple(x, y, true)] = Overlaps_float_avx2<LoadHalf, x, y>;
   MVTOOLS_BLOCKSIZES(MAKE_FN)
 #undef MAKE_FN
-  auto it = func.find(make_tuple(blockWidth, blockHeight));
+  auto it = func.find(make_tuple(blockWidth, blockHeight, half));
   return it != func.end() ? it->second : nullptr;
 }
+
+OverlapsFunction* get_overlaps_float_avx2(int blockWidth, int blockHeight) { return get_overlaps_avx2(blockWidth, blockHeight, false); }
+OverlapsFunction* get_overlaps_half_avx2(int blockWidth, int blockHeight) { return get_overlaps_avx2(blockWidth, blockHeight, true); }

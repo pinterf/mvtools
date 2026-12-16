@@ -720,17 +720,6 @@ void Overlaps_uint8_t_sse4(uint16_t* pDst0, int nDstPitch, const unsigned char* 
 }
 #endif // INTEL_INTRINSICS
 
-void Short2Bytes_FloatInInt32ArrayToHalf(uint16_t *pDst, int nDstPitch, const float *pDstInt, int dstIntPitch, int nWidth, int nHeight)
-{
-  for (int h = 0; h < nHeight; h++)
-  {
-    for (int i = 0; i < nWidth; i++)
-      pDst[i] = float_to_half(pDstInt[i]);
-    pDst += nDstPitch / sizeof(uint16_t);
-    pDstInt += dstIntPitch; // int/float (4 byte) granularity
-  }
-}
-
 // as LimitChanges_float_c, the source is 16 bit float (half)
 void LimitChanges_srchalf_targetfloat_c(unsigned char *pDst, int nDstPitch, const unsigned char *pSrc, int nSrcPitch, int nWidth, int nHeight, float nLimit_f)
 {

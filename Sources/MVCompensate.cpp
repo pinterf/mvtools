@@ -32,6 +32,8 @@
 #include "Time256ProviderCst.h"
 
 #include "types.h"
+#include "MDegrain_float.h"
+#include "float16.h"
 #ifdef INTEL_INTRINSICS
 #include	<mmintrin.h>
 #endif
@@ -187,10 +189,19 @@ MVCompensate::MVCompensate(
   if (half_super) { // the 2 byte overlap path with half samples and a float accumulator
     OVERSLUMA16 = get_overlaps_function_half(nBlkSizeX, nBlkSizeY);
     OVERSCHROMA16 = get_overlaps_function_half(nBlkSizeX >> nLogxRatioUVs[1], nBlkSizeY >> nLogyRatioUVs[1]);
+    if (OverlapsFunction *f = get_overlaps_half_simd(nBlkSizeX, nBlkSizeY, cpuFlags))
+      OVERSLUMA16 = f;
+    if (OverlapsFunction *f = get_overlaps_half_simd(nBlkSizeX >> nLogxRatioUVs[1], nBlkSizeY >> nLogyRatioUVs[1], cpuFlags))
+      OVERSCHROMA16 = f;
   }
 
   OVERSLUMA32 = get_overlaps_function(nBlkSizeX, nBlkSizeY, sizeof(float), arch);
   OVERSCHROMA32 = get_overlaps_function(nBlkSizeX >> nLogxRatioUVs[1], nBlkSizeY >> nLogyRatioUVs[1], sizeof(float), arch);
+  // float sources: the AVX2 overlap accumulation (NEON: already in the get_overlaps_function table)
+  if (OverlapsFunction *f = get_overlaps_float_simd(nBlkSizeX, nBlkSizeY, cpuFlags))
+    OVERSLUMA32 = f;
+  if (OverlapsFunction *f = get_overlaps_float_simd(nBlkSizeX >> nLogxRatioUVs[1], nBlkSizeY >> nLogyRatioUVs[1], cpuFlags))
+    OVERSCHROMA32 = f;
 
   if (nBlkSizeX % xRatioUVs[1] || nBlkSizeY % yRatioUVs[1])
     env_ptr->ThrowError("MCompensate: block size %dx%d is not a multiple of the chroma subsampling (%dx%d)", nBlkSizeX, nBlkSizeY, xRatioUVs[1], yRatioUVs[1]);
@@ -492,11 +503,13 @@ PVideoFrame __stdcall MVCompensate::GetFrame(int n, IScriptEnvironment* env_ptr)
       }
       else if (half_super)
       {
-        Short2Bytes_FloatInInt32ArrayToHalf((uint16_t *)(pDst[0]), nDstPitches[0], (float *)DstShort, dstShortPitch, nWidth_B, nHeight_B);
+        // the float accumulator rounded to half (pitches of the buffers: float units)
+        const HalfFloatPlaneFn narrow = get_float_to_half_plane_function(cpuFlags);
+        narrow(pDst[0], nDstPitches[0], DstShort, dstShortPitch * (int)sizeof(float), nWidth_B, nHeight_B);
         if (pPlanes[1])
-          Short2Bytes_FloatInInt32ArrayToHalf((uint16_t *)(pDst[1]), nDstPitches[1], (float *)DstShortU, dstShortPitchUV, nWidth_B >> nLogxRatioUVs[1], nHeight_B >> nLogyRatioUVs[1]);
+          narrow(pDst[1], nDstPitches[1], DstShortU, dstShortPitchUV * (int)sizeof(float), nWidth_B >> nLogxRatioUVs[1], nHeight_B >> nLogyRatioUVs[1]);
         if (pPlanes[2])
-          Short2Bytes_FloatInInt32ArrayToHalf((uint16_t *)(pDst[2]), nDstPitches[2], (float *)DstShortV, dstShortPitchUV, nWidth_B >> nLogxRatioUVs[2], nHeight_B >> nLogyRatioUVs[2]);
+          narrow(pDst[2], nDstPitches[2], DstShortV, dstShortPitchUV * (int)sizeof(float), nWidth_B >> nLogxRatioUVs[2], nHeight_B >> nLogyRatioUVs[2]);
       }
       else if (pixelsize_super == 2)
       {

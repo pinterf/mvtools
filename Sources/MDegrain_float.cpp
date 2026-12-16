@@ -45,3 +45,17 @@ OverlapsFunction* get_overlaps_float_simd(int blockWidth, int blockHeight, int c
   (void)blockWidth; (void)blockHeight; (void)cpuFlags;
   return nullptr; // NEON: Overlaps_float_neon is in the get_overlaps_function table
 }
+
+OverlapsFunction* get_overlaps_half_simd(int blockWidth, int blockHeight, int cpuFlags)
+{
+#ifdef INTEL_INTRINSICS
+  if ((cpuFlags & CPUF_AVX2) && (cpuFlags & CPUF_F16C))
+    return get_overlaps_half_avx2(blockWidth, blockHeight);
+#endif
+#ifdef NEON_INTRINSICS
+  if (cpuFlags & CPUF_ARM_NEON)
+    return get_overlaps_half_neon(blockWidth, blockHeight);
+#endif
+  (void)blockWidth; (void)blockHeight; (void)cpuFlags;
+  return nullptr;
+}

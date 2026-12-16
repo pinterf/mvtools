@@ -122,3 +122,36 @@ DegrainNFloatFunction* get_degrainN_half_neon(int blockWidth, int blockHeight)
   auto it = func.find(make_tuple(blockWidth, blockHeight));
   return it != func.end() ? it->second : nullptr;
 }
+
+// As Overlaps_float_neon (overlap_neon.cpp), the source half: dst = fma(dst, src, win), as GCC contracts the C
+template<int blockWidth, int blockHeight>
+static void Overlaps_half_neon(uint16_t *pDst0, int nDstPitch, const unsigned char *pSrc, int nSrcPitch, short *pWin, int nWinPitch)
+{
+  constexpr int w4 = blockWidth / 4 * 4;
+  float *pDst = reinterpret_cast<float *>(pDst0);
+  const float32x4_t scale = vdupq_n_f32(1.0f / 2048.0f);
+  for (int j = 0; j < blockHeight; j++) {
+    for (int i = 0; i < w4; i += 4) {
+      const float32x4_t win = vmulq_f32(vcvtq_f32_s32(vmovl_s16(vld1_s16(pWin + i))), scale);
+      vst1q_f32(pDst + i, vfmaq_f32(vld1q_f32(pDst + i), LoadHalfN::load4(pSrc, i), win));
+    }
+    for (int i = w4; i < blockWidth; i++) {
+      const float win = pWin[i] * (1.0f / 2048.0f);
+      pDst[i] = pDst[i] + LoadHalfN::load1(pSrc, i) * win;
+    }
+    pDst += nDstPitch;
+    pSrc += nSrcPitch;
+    pWin += nWinPitch;
+  }
+}
+
+OverlapsFunction* get_overlaps_half_neon(int blockWidth, int blockHeight)
+{
+  std::map<std::tuple<int, int>, OverlapsFunction*> func;
+  using std::make_tuple;
+#define MAKE_FN(x, y) func[make_tuple(x, y)] = Overlaps_half_neon<x, y>;
+  MVTOOLS_BLOCKSIZES(MAKE_FN)
+#undef MAKE_FN
+  auto it = func.find(make_tuple(blockWidth, blockHeight));
+  return it != func.end() ? it->second : nullptr;
+}

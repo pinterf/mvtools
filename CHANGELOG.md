@@ -26,7 +26,10 @@ Change log
   - MDegrain1-6, MDegrainN, 32 bit float and 16 bit float (half): AVX2 (half: F16C) and NEON kernels for the
     weighted sums, AVX2 for the float overlap accumulation; bit-identical to C. x64, 1920x1080, bs16 ov8:
     MDegrain1 float 56.4 -> 41.1 ms/frame, half 97.3 -> 48.7; MDegrain3 float 76.8 -> 48.6, half 137.8 -> 55.4
-    (MSuper and MAnalyse included). The MCompensate half overlap is C yet.
+    (MSuper and MAnalyse included).
+  - MCompensate overlap, 32 bit float and 16 bit float (half): AVX2 (half: F16C) and NEON (half) kernels, the half
+    result rounded by the SIMD converter; bit-identical to C. x64, 1920x1080, bs16 ov8: float 37.5 -> 28.5
+    ms/frame, half 46.2 -> 35.1 (MSuper and MAnalyse included).
   - MDepan does not take 16 bit float yet.
   - 16 bit float (half, AviSynth+ interface V15) clips are refused with an error by every filter. They report
     16 bits and 2 bytes per sample, as 16 bit integer, and were processed as such: wrong output, no error.
