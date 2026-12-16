@@ -18,6 +18,7 @@
 // http://www.gnu.org/copyleft/gpl.html .
 
 #include "ClipFnc.h"
+#include "float16.h"
 #include "Interpolation.h"
 #include "MVDegrain3.h"
 #include "MVDegrain3_avx2.h"
@@ -44,6 +45,51 @@
 
 // PF 160926: MDegrain3 -> MDegrainX: common 1..5 level MDegrain functions
 // 170105: MDegrain6
+
+static void plane_copy_8_to_16_c(uint8_t *dstp, int dstpitch, const uint8_t *srcp, int srcpitch, int width, int height);
+
+// As Degrain1to6_float_C, the source and reference samples are 16 bit float (half), widened to float, the result
+// is written as float (the work frame or the overlap block buffer): the same sums as the float version.
+// Here and not in MVDegrain3.h: only base instruction set code (the header is included by the SIMD files).
+template<int level>
+static void Degrain1to6_half_C(uint8_t *pDst, int WidthHeightForC, int nDstPitch, const uint8_t *pSrc, int nSrcPitch,
+  const uint8_t *pRefB[MAX_DEGRAIN], int BPitch[MAX_DEGRAIN], const uint8_t *pRefF[MAX_DEGRAIN], int FPitch[MAX_DEGRAIN],
+  int WSrc, int WRefB[MAX_DEGRAIN], int WRefF[MAX_DEGRAIN])
+{
+  const int blockWidth = (WidthHeightForC >> 16);
+  const int blockHeight = (WidthHeightForC & 0xFFFF);
+  const float scaleback = 1.0f / (1 << DEGRAIN_WEIGHT_BITS);
+  auto px = [](const uint8_t *p, int x) { return half_to_float(reinterpret_cast<const uint16_t *>(p)[x]); };
+  for (int h = 0; h < blockHeight; h++)
+  {
+    for (int x = 0; x < blockWidth; x++)
+    {
+      float val = px(pSrc, x) * WSrc;
+      for (int k = 0; k < level; k++)
+        val += px(pRefF[k], x) * WRefF[k] + px(pRefB[k], x) * WRefB[k];
+      reinterpret_cast<float *>(pDst)[x] = val * scaleback;
+    }
+    pDst += nDstPitch;
+    pSrc += nSrcPitch;
+    for (int k = 0; k < level; k++) {
+      pRefB[k] += BPitch[k];
+      pRefF[k] += FPitch[k];
+    }
+  }
+}
+
+static Denoise1to6Function* get_denoise123_function_half(int level)
+{
+  switch (level) {
+  case 1: return Degrain1to6_half_C<1>;
+  case 2: return Degrain1to6_half_C<2>;
+  case 3: return Degrain1to6_half_C<3>;
+  case 4: return Degrain1to6_half_C<4>;
+  case 5: return Degrain1to6_half_C<5>;
+  case 6: return Degrain1to6_half_C<6>;
+  default: return nullptr;
+  }
+}
 
 //
 Denoise1to6Function* MVDegrainX::get_denoise123_function(int BlockX, int BlockY, int _bits_per_pixel, bool _out16_flag, int _level, arch_t arch)
@@ -402,6 +448,14 @@ MVDegrainX::MVDegrainX(
     bits_per_pixel_output = 16;
     pixelsize_output_shift = ilog2(pixelsize_output);
   }
+  half_flag = vi.IsFloat16();
+  if (half_flag) { // the float work frame
+    pixelsize_output = sizeof(float);
+    bits_per_pixel_output = 32;
+    pixelsize_output_shift = ilog2(pixelsize_output);
+  }
+  widen_flag = out16_flag || half_flag;
+  plane_copy_widen = half_flag ? plane_copy_half_to_float_c : plane_copy_8_to_16_c;
 
   dstShortPitch = ((nWidthP + 15) / 16) * 16;  // short (2 byte) granularity
   dstIntPitch = dstShortPitch; // int (4 byte) granularity, 4*16
@@ -451,6 +505,8 @@ MVDegrainX::MVDegrainX(
 
   DEGRAINLUMA = get_denoise123_function(nBlkSizeX, nBlkSizeY, bits_per_pixel_super, out16_flag, level, arch);
   DEGRAINCHROMA = get_denoise123_function(nBlkSizeX >> nLogxRatioUV_super, nBlkSizeY >> nLogyRatioUV_super, bits_per_pixel_super, out16_flag, level, arch);
+  if (half_flag) // any block size: the C kernel takes the size as a parameter
+    DEGRAINLUMA = DEGRAINCHROMA = get_denoise123_function_half(level);
   if ((nBlkSizeX & ((1 << nLogxRatioUV_super) - 1)) || (nBlkSizeY & ((1 << nLogyRatioUV_super) - 1)))
     env_ptr->ThrowError("MDegrain%d : block size %dx%d is not a multiple of the chroma subsampling (%dx%d)", level, nBlkSizeX, nBlkSizeY, 1 << nLogxRatioUV_super, 1 << nLogyRatioUV_super);
   if (!OVERSLUMA)
@@ -473,12 +529,14 @@ MVDegrainX::MVDegrainX(
 
   // max blocksize = 32, 170507: 64 (moved to const)
   const int		tmp_size = MAX_BLOCK_SIZE * MAX_BLOCK_SIZE * pixelsize_super;
-  tmpBlock = (uint8_t *)_aligned_malloc(tmp_size * (out16_flag ? 2 : 1), 64);
+  tmpBlock = (uint8_t *)_aligned_malloc(tmp_size * (widen_flag ? 2 : 1), 64); // out16: 1 -> 2 bytes, half: 2 -> 4 bytes
 
 #ifdef INTEL_INTRINSICS
   if ((cpuFlags & CPUF_SSE2) != 0)
   {
-    if(out16_flag)
+    if (half_flag)
+      LimitFunction = LimitChanges_srchalf_targetfloat_c;
+    else if(out16_flag)
       LimitFunction = LimitChanges_src8_target16_c; // todo SSE2
     else if (pixelsize_super == 1)
       LimitFunction = LimitChanges_sse2_new<uint8_t>;
@@ -491,7 +549,9 @@ MVDegrainX::MVDegrainX(
   else
 #endif // INTEL_INTRINSICS
   {
-    if (out16_flag)
+    if (half_flag)
+      LimitFunction = LimitChanges_srchalf_targetfloat_c;
+    else if (out16_flag)
       LimitFunction = LimitChanges_src8_target16_c; // todo SSE2
     else if (pixelsize_super == 1)
       LimitFunction = LimitChanges_c<uint8_t>;
@@ -519,8 +579,12 @@ MVDegrainX::MVDegrainX(
     else if (vi.IsYV24())
       vi.pixel_type = VideoInfo::CS_YUV444P16;
   }
+  if (half_flag) {
+    vi_work = vi;
+    vi_work.pixel_type = (vi.pixel_type & ~VideoInfo::CS_Sample_Bits_Mask) | VideoInfo::CS_Sample_Bits_32;
+  }
   // output frame format, processing size
-  vi_dst_ext = vi;
+  vi_dst_ext = half_flag ? vi_work : vi;
   vi_dst_ext.width = out16_as_8bit_double_width ? nWidthP * 2 : nWidthP;
   vi_dst_ext.height = nHeightP;
 }
@@ -595,6 +659,12 @@ PVideoFrame __stdcall MVDegrainX::GetFrame(int n, IScriptEnvironment* env)
   //	{
   PVideoFrame	src = child->GetFrame(n, env);
   PVideoFrame dst = has_at_least_v8 ? env->NewVideoFrameP(vi, &src) : env->NewVideoFrame(vi); // frame property support
+  // half: everything is written into the float work frame, dst gets it rounded at the end
+  PVideoFrame dstHalf;
+  if (half_flag) {
+    dstHalf = dst;
+    dst = env->NewVideoFrame(vi_work);
+  }
   pDst[0] = YWPLAN(dst);
   pDst[1] = UWPLAN(dst);
   pDst[2] = VWPLAN(dst);
@@ -710,9 +780,9 @@ PVideoFrame __stdcall MVDegrainX::GetFrame(int n, IScriptEnvironment* env)
 
   if (!(YUVplanes & YPLANE))
   {
-    if (out16_flag) {
-      // copy 8 bit source to 16bit target
-      plane_copy_8_to_16_c(pDstCur[0], nDstPitches[0], pSrcCur[0], nSrcPitches[0], nWidthP, nHeightP);
+    if (widen_flag) {
+      // the source widened to the output type (8 -> 16 bit, half -> float)
+      plane_copy_widen(pDstCur[0], nDstPitches[0], pSrcCur[0], nSrcPitches[0], nWidthP, nHeightP);
     }
     else {
       BitBlt(pDstCur[0], nDstPitches[0], pSrcCur[0], nSrcPitches[0], nWidthP << pixelsize_super_shift, nHeightP);
@@ -754,9 +824,9 @@ PVideoFrame __stdcall MVDegrainX::GetFrame(int n, IScriptEnvironment* env)
 
           if (bx == nBlkXP - 1 && nWidth_B < nWidthP) // right non-covered region
           {
-            if (out16_flag) {
-              // copy 8 bit source to 16bit target
-              plane_copy_8_to_16_c(pDstCur[0] + (nWidth_B << pixelsize_output_shift), nDstPitches[0], 
+            if (widen_flag) {
+              // the source widened to the output type (8 -> 16 bit, half -> float)
+              plane_copy_widen(pDstCur[0] + (nWidth_B << pixelsize_output_shift), nDstPitches[0], 
                 pSrcCur[0] + (nWidth_B << pixelsize_super_shift), nSrcPitches[0], (nWidthP - nWidth_B), nBlkSizeY);
             }
             else {
@@ -772,9 +842,9 @@ PVideoFrame __stdcall MVDegrainX::GetFrame(int n, IScriptEnvironment* env)
 
         if (by == nBlkYP - 1 && nHeight_B < nHeightP) // bottom uncovered region
         {
-          if (out16_flag) {
-            // copy 8 bit source to 16bit target
-            plane_copy_8_to_16_c(pDstCur[0], nDstPitches[0], pSrcCur[0], nSrcPitches[0], nWidthP, nHeightP - nHeight_B);
+          if (widen_flag) {
+            // the source widened to the output type (8 -> 16 bit, half -> float)
+            plane_copy_widen(pDstCur[0], nDstPitches[0], pSrcCur[0], nSrcPitches[0], nWidthP, nHeightP - nHeight_B);
           }
           else {
             // luma
@@ -844,18 +914,18 @@ PVideoFrame __stdcall MVDegrainX::GetFrame(int n, IScriptEnvironment* env)
             // cast to match the prototype
             OVERSLUMA16((uint16_t*)(pDstInt + xx), dstIntPitch, tmpBlock, tmpPitch << pixelsize_output_shift, winOver, nBlkSizeX);
           }
-          else if (pixelsize_super == 1)
+          else if (pixelsize_output == 1)
           {
               OVERSLUMA(pDstShort + xx, dstShortPitch, tmpBlock, tmpPitch, winOver, nBlkSizeX);
 
           }
-          else if (pixelsize_super == 2) {
+          else if (pixelsize_output == 2) {
             // cast to match the prototype
-            OVERSLUMA16((uint16_t*)(pDstInt + xx), dstIntPitch, tmpBlock, tmpPitch << pixelsize_super_shift, winOver, nBlkSizeX);
+            OVERSLUMA16((uint16_t*)(pDstInt + xx), dstIntPitch, tmpBlock, tmpPitch << pixelsize_output_shift, winOver, nBlkSizeX);
           }
-          else if (pixelsize_super == 4) {
+          else if (pixelsize_output == 4) {
             // cast to match the prototype
-            OVERSLUMA32((uint16_t*)((float*)pDstInt + xx), dstIntPitch, tmpBlock, tmpPitch << pixelsize_super_shift, winOver, nBlkSizeX);
+            OVERSLUMA32((uint16_t*)((float*)pDstInt + xx), dstIntPitch, tmpBlock, tmpPitch << pixelsize_output_shift, winOver, nBlkSizeX);
           }
 
           xx += (nBlkSizeX - nOverlapX);
@@ -875,7 +945,7 @@ PVideoFrame __stdcall MVDegrainX::GetFrame(int n, IScriptEnvironment* env)
 #endif // INTEL_INTRINSICS
           Short2Bytes_Int32toWord16((uint16_t *)(pDst[0]), nDstPitches[0], DstInt, dstIntPitch, nWidth_B, nHeight_B, bits_per_pixel_output);
       }
-      else if (pixelsize_super == 1)
+      else if (pixelsize_output == 1)
       { 
 #ifdef INTEL_INTRINSICS
         if ((cpuFlags & CPUF_SSE2) != 0)
@@ -884,25 +954,25 @@ PVideoFrame __stdcall MVDegrainX::GetFrame(int n, IScriptEnvironment* env)
 #endif // INTEL_INTRINSICS
           Short2Bytes(pDst[0], nDstPitches[0], DstShort, dstShortPitch, nWidth_B, nHeight_B);
       }
-      else if (pixelsize_super == 2)
+      else if (pixelsize_output == 2)
       {
 #ifdef INTEL_INTRINSICS
         if ((cpuFlags & CPUF_SSE4_1) != 0)
-          Short2Bytes_Int32toWord16_sse4((uint16_t*)(pDst[0]), nDstPitches[0], DstInt, dstIntPitch, nWidth_B, nHeight_B, bits_per_pixel_super);
+          Short2Bytes_Int32toWord16_sse4((uint16_t*)(pDst[0]), nDstPitches[0], DstInt, dstIntPitch, nWidth_B, nHeight_B, bits_per_pixel_output);
         else
 #endif // INTEL_INTRINSICS
-          Short2Bytes_Int32toWord16((uint16_t*)(pDst[0]), nDstPitches[0], DstInt, dstIntPitch, nWidth_B, nHeight_B, bits_per_pixel_super);
+          Short2Bytes_Int32toWord16((uint16_t*)(pDst[0]), nDstPitches[0], DstInt, dstIntPitch, nWidth_B, nHeight_B, bits_per_pixel_output);
       }
-      else if (pixelsize_super == 4)
+      else if (pixelsize_output == 4)
       {
         Short2Bytes_FloatInInt32ArrayToFloat((float *)(pDst[0]), nDstPitches[0], (float *)DstInt, dstIntPitch, nWidth_B, nHeight_B);
       }
 
       if (nWidth_B < nWidthP) // right side non-covered region
       {
-        if (out16_flag) {
-          // copy 8 bit source to 16bit target
-          plane_copy_8_to_16_c(pDst[0] + (nWidth_B << pixelsize_output_shift), nDstPitches[0],
+        if (widen_flag) {
+          // the source widened to the output type (8 -> 16 bit, half -> float)
+          plane_copy_widen(pDst[0] + (nWidth_B << pixelsize_output_shift), nDstPitches[0],
             pSrc[0] + (nWidth_B << pixelsize_super_shift), nSrcPitches[0],
             (nWidthP - nWidth_B), nHeight_B);
         }
@@ -914,9 +984,9 @@ PVideoFrame __stdcall MVDegrainX::GetFrame(int n, IScriptEnvironment* env)
       }
       if (nHeight_B < nHeightP) // bottom noncovered region
       {
-        if (out16_flag) {
-          // copy 8 bit source to 16bit target
-          plane_copy_8_to_16_c(pDst[0] + nHeight_B * nDstPitches[0], nDstPitches[0],
+        if (widen_flag) {
+          // the source widened to the output type (8 -> 16 bit, half -> float)
+          plane_copy_widen(pDst[0] + nHeight_B * nDstPitches[0], nDstPitches[0],
             pSrc[0] + nHeight_B * nSrcPitches[0], nSrcPitches[0],
             nWidthP, nHeightP - nHeight_B);
         }
@@ -976,6 +1046,15 @@ PVideoFrame __stdcall MVDegrainX::GetFrame(int n, IScriptEnvironment* env)
   if (edge_ext)
     crop_frame_into(dst, dstExt, nWidth, nHeight, planecount, nLogxRatioUV_super, nLogyRatioUV_super, pixelsize_output, env);
 
+  if (half_flag) {
+    static const int planes[3] = { PLANAR_Y, PLANAR_U, PLANAR_V };
+    for (int p = 0; p < planecount; p++)
+      float_to_half_plane(reinterpret_cast<uint16_t*>(dstHalf->GetWritePtr(planes[p])), dstHalf->GetPitch(planes[p]),
+        reinterpret_cast<const float*>(dst->GetReadPtr(planes[p])), dst->GetPitch(planes[p]),
+        dstHalf->GetRowSize(planes[p]) / sizeof(uint16_t), dstHalf->GetHeight(planes[p]));
+    dst = dstHalf;
+  }
+
   ClipFnc::copy_alpha(dst, src, vi, env);
   return dst;
 }
@@ -988,9 +1067,9 @@ void MVDegrainX::process_chroma(int plane_mask, BYTE *pDst, BYTE *pDstCur, int n
 {
   if (!(YUVplanes & plane_mask))
   {
-    if (out16_flag) {
-      // copy 8 bit source to 16bit target
-      plane_copy_8_to_16_c(pDstCur, nDstPitch, pSrcCur, nSrcPitch, (nWidthP >> nLogxRatioUV_super), nHeightP >> nLogyRatioUV_super);
+    if (widen_flag) {
+      // the source widened to the output type (8 -> 16 bit, half -> float)
+      plane_copy_widen(pDstCur, nDstPitch, pSrcCur, nSrcPitch, (nWidthP >> nLogxRatioUV_super), nHeightP >> nLogyRatioUV_super);
     }
     else {
       BitBlt(pDstCur, nDstPitch, pSrcCur, nSrcPitch, (nWidthP >> nLogxRatioUV_super) << pixelsize_super_shift, nHeightP >> nLogyRatioUV_super);
@@ -1033,9 +1112,9 @@ void MVDegrainX::process_chroma(int plane_mask, BYTE *pDst, BYTE *pDstCur, int n
 
           if (bx == nBlkXP - 1 && nWidth_B < nWidthP) // right non-covered region
           {
-            if (out16_flag) {
-              // copy 8 bit source to 16bit target
-              plane_copy_8_to_16_c(pDstCur + ((nWidth_B >> nLogxRatioUV_super) << pixelsize_output_shift), nDstPitch,
+            if (widen_flag) {
+              // the source widened to the output type (8 -> 16 bit, half -> float)
+              plane_copy_widen(pDstCur + ((nWidth_B >> nLogxRatioUV_super) << pixelsize_output_shift), nDstPitch,
                 pSrcCur + ((nWidth_B >> nLogxRatioUV_super) << pixelsize_super_shift), nSrcPitch, (nWidthP - nWidth_B) >> nLogxRatioUV_super, nBlkSizeY >> nLogyRatioUV_super);
             }
             else {
@@ -1051,9 +1130,9 @@ void MVDegrainX::process_chroma(int plane_mask, BYTE *pDst, BYTE *pDstCur, int n
 
         if (by == nBlkYP - 1 && nHeight_B < nHeightP) // bottom uncovered region
         {
-          if (out16_flag) {
-            // copy 8 bit source to 16bit target
-            plane_copy_8_to_16_c(pDstCur, nDstPitch, pSrcCur, nSrcPitch, nWidthP >> nLogxRatioUV_super , (nHeightP - nHeight_B) >> nLogyRatioUV_super);
+          if (widen_flag) {
+            // the source widened to the output type (8 -> 16 bit, half -> float)
+            plane_copy_widen(pDstCur, nDstPitch, pSrcCur, nSrcPitch, nWidthP >> nLogxRatioUV_super , (nHeightP - nHeight_B) >> nLogyRatioUV_super);
           }
           else {
             // chroma
@@ -1124,19 +1203,19 @@ void MVDegrainX::process_chroma(int plane_mask, BYTE *pDst, BYTE *pDstCur, int n
             // cast to match the prototype
             OVERSCHROMA16((uint16_t*)(pDstInt + xx), dstIntPitch, tmpBlock, tmpPitch << pixelsize_output_shift, winOverUV, nBlkSizeX >> nLogxRatioUV_super);
           }
-          else if (pixelsize_super == 1)
+          else if (pixelsize_output == 1)
           {
             OVERSCHROMA(pDstShort + xx, dstShortPitch, tmpBlock, tmpPitch, winOverUV, nBlkSizeX >> nLogxRatioUV_super);
           }
-          else if (pixelsize_super == 2)
+          else if (pixelsize_output == 2)
           {
             // cast to match the prototype
-            OVERSCHROMA16((uint16_t*)(pDstInt + xx), dstIntPitch, tmpBlock, tmpPitch << pixelsize_super_shift, winOverUV, nBlkSizeX >> nLogxRatioUV_super);
+            OVERSCHROMA16((uint16_t*)(pDstInt + xx), dstIntPitch, tmpBlock, tmpPitch << pixelsize_output_shift, winOverUV, nBlkSizeX >> nLogxRatioUV_super);
           }
-          else //if (pixelsize_super == 4)
+          else //if (pixelsize_output == 4)
           {
             // cast to match the prototype
-            OVERSCHROMA32((uint16_t*)((float*)pDstInt + xx), dstIntPitch, tmpBlock, tmpPitch << pixelsize_super_shift, winOverUV, nBlkSizeX >> nLogxRatioUV_super);
+            OVERSCHROMA32((uint16_t*)((float*)pDstInt + xx), dstIntPitch, tmpBlock, tmpPitch << pixelsize_output_shift, winOverUV, nBlkSizeX >> nLogxRatioUV_super);
           }
 
           xx += ((nBlkSizeX - nOverlapX) >> nLogxRatioUV_super); // no pixelsize here
@@ -1157,7 +1236,7 @@ void MVDegrainX::process_chroma(int plane_mask, BYTE *pDst, BYTE *pDstCur, int n
 #endif // INTEL_INTRINSICS
           Short2Bytes_Int32toWord16((uint16_t *)(pDst), nDstPitch, DstInt, dstIntPitch, nWidth_B >> nLogxRatioUV_super, nHeight_B >> nLogyRatioUV_super, bits_per_pixel_output);
       }
-      else if (pixelsize_super == 1)
+      else if (pixelsize_output == 1)
       { // pixelsize
 #ifdef INTEL_INTRINSICS
         if ((cpuFlags & CPUF_SSE2) != 0)
@@ -1166,24 +1245,24 @@ void MVDegrainX::process_chroma(int plane_mask, BYTE *pDst, BYTE *pDstCur, int n
 #endif // INTEL_INTRINSICS
           Short2Bytes(pDst, nDstPitch, DstShort, dstShortPitch, nWidth_B >> nLogxRatioUV_super, nHeight_B >> nLogyRatioUV_super);
       }
-      else if (pixelsize_super == 2)
+      else if (pixelsize_output == 2)
       { 
 #ifdef INTEL_INTRINSICS
         if ((cpuFlags & CPUF_SSE4_1) != 0)
-          Short2Bytes_Int32toWord16_sse4((uint16_t*)(pDst), nDstPitch, DstInt, dstIntPitch, nWidth_B >> nLogxRatioUV_super, nHeight_B >> nLogyRatioUV_super, bits_per_pixel_super);
+          Short2Bytes_Int32toWord16_sse4((uint16_t*)(pDst), nDstPitch, DstInt, dstIntPitch, nWidth_B >> nLogxRatioUV_super, nHeight_B >> nLogyRatioUV_super, bits_per_pixel_output);
         else
 #endif // INTEL_INTRINSICS
-          Short2Bytes_Int32toWord16((uint16_t*)(pDst), nDstPitch, DstInt, dstIntPitch, nWidth_B >> nLogxRatioUV_super, nHeight_B >> nLogyRatioUV_super, bits_per_pixel_super);
+          Short2Bytes_Int32toWord16((uint16_t*)(pDst), nDstPitch, DstInt, dstIntPitch, nWidth_B >> nLogxRatioUV_super, nHeight_B >> nLogyRatioUV_super, bits_per_pixel_output);
       }
-      else if (pixelsize_super == 4)
+      else if (pixelsize_output == 4)
       {
         Short2Bytes_FloatInInt32ArrayToFloat((float *)(pDst), nDstPitch, (float *)DstInt, dstIntPitch, nWidth_B >> nLogxRatioUV_super, nHeight_B >> nLogyRatioUV_super);
       }      
       if (nWidth_B < nWidthP)
       {
-        if (out16_flag) {
-          // copy 8 bit source to 16bit target
-          plane_copy_8_to_16_c(pDst + ((nWidth_B >> nLogxRatioUV_super) << pixelsize_output_shift), nDstPitch,
+        if (widen_flag) {
+          // the source widened to the output type (8 -> 16 bit, half -> float)
+          plane_copy_widen(pDst + ((nWidth_B >> nLogxRatioUV_super) << pixelsize_output_shift), nDstPitch,
             pSrc + ((nWidth_B >> nLogxRatioUV_super) << pixelsize_super_shift), nSrcPitch,
             (nWidthP - nWidth_B) >> nLogxRatioUV_super, nHeight_B >> nLogyRatioUV_super);
         }
@@ -1195,9 +1274,9 @@ void MVDegrainX::process_chroma(int plane_mask, BYTE *pDst, BYTE *pDstCur, int n
       }
       if (nHeight_B < nHeightP) // bottom noncovered region
       {
-        if (out16_flag) {
-          // copy 8 bit source to 16bit target
-          plane_copy_8_to_16_c(pDst + (nDstPitch * (nHeight_B >> nLogyRatioUV_super)), nDstPitch,
+        if (widen_flag) {
+          // the source widened to the output type (8 -> 16 bit, half -> float)
+          plane_copy_widen(pDst + (nDstPitch * (nHeight_B >> nLogyRatioUV_super)), nDstPitch,
             pSrc + (nSrcPitch * (nHeight_B >> nLogyRatioUV_super)), nSrcPitch,
             (nWidthP >> nLogxRatioUV_super), (nHeightP - nHeight_B) >> nLogyRatioUV_super);
         }

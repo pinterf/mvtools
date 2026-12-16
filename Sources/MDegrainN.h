@@ -77,7 +77,7 @@ private:
   {
   public:
     enum { MAX_SIZE = MAX_BLOCK_SIZE };
-    unsigned char  _d[MAX_SIZE * MAX_SIZE * 2]; // * 2 for uint16_t (also out16)
+    unsigned char  _d[MAX_SIZE * MAX_SIZE * 4]; // * 4 for float (32 bit float, and 16 bit float processed as float)
   };
 
   MV_FORCEINLINE int reorder_ref(int index) const;
@@ -118,6 +118,12 @@ private:
   PClip _super;
   int _cpuFlags;
   const bool _out16_flag;
+  // 16 bit float (half) source and super: processed into a 32 bit float work frame (pixelsize_output 4),
+  // rounded to half once at the end (FLOAT16_PLAN.md)
+  bool half_flag;
+  bool widen_flag; // _out16_flag or half_flag: the source copies are widened to the output type
+  void (*plane_copy_widen)(uint8_t *dstp, int dstpitch, const uint8_t *srcp, int srcpitch, int width, int height);
+  VideoInfo vi_work; // half_flag: the float twin of vi
   const bool _mt_flag;
   //int pixelsize, bits_per_pixel; // in MVFilter
   //int xRatioUV, yRatioUV; // in MVFilter

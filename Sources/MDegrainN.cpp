@@ -1,6 +1,7 @@
 
 
 #include "ClipFnc.h"
+#include "float16.h"
 #include "CopyCode.h"
 #include	"def.h"
 #include	"MDegrainN.h"
@@ -100,6 +101,38 @@ void DegrainN_C(
         pRef[k * 2] += Pitch[k * 2];
         pRef[k * 2 + 1] += Pitch[k * 2 + 1];
       }
+    }
+  }
+}
+
+// As DegrainN_C<float>, the source and reference samples are 16 bit float (half), widened to float, the result
+// is written as float (the work frame or the overlap block buffer): the same sums as the float version.
+template <int blockWidth, int blockHeight>
+static void DegrainN_half_C(
+  BYTE* pDst, int nDstPitch,
+  const BYTE* pSrc, int nSrcPitch,
+  const BYTE* pRef[], int Pitch[],
+  int Wall[], int trad
+)
+{
+  constexpr float rounder = 0; // as the float version (also its +0 sign effect)
+  constexpr float scaleback = 1.0f / (1 << DEGRAIN_WEIGHT_BITS);
+  auto px = [](const BYTE *p, int x) { return half_to_float(reinterpret_cast<const uint16_t *>(p)[x]); };
+  for (int h = 0; h < blockHeight; ++h)
+  {
+    for (int x = 0; x < blockWidth; ++x)
+    {
+      float val = px(pSrc, x) * (float)Wall[0] + rounder;
+      for (int k = 0; k < trad; ++k)
+        val += px(pRef[k * 2], x) * (float)Wall[k * 2 + 1] + px(pRef[k * 2 + 1], x) * (float)Wall[k * 2 + 2];
+      reinterpret_cast<float*>(pDst)[x] = val * scaleback;
+    }
+    pDst += nDstPitch;
+    pSrc += nSrcPitch;
+    for (int k = 0; k < trad; ++k)
+    {
+      pRef[k * 2] += Pitch[k * 2];
+      pRef[k * 2 + 1] += Pitch[k * 2 + 1];
     }
   }
 }
@@ -341,6 +374,23 @@ void DegrainN_16_sse41(
 
 }
 #endif // INTEL_INTRINSICS
+
+static void plane_copy_8_to_16_c(uint8_t *dstp, int dstpitch, const uint8_t *srcp, int srcpitch, int width, int height);
+
+// the signature of MDegrainN::DenoiseNFunction
+typedef void (DenoiseNHalfFunction)(BYTE *pDst, int nDstPitch, const BYTE *pSrc, int nSrcPitch,
+  const BYTE *pRef[], int Pitch[], int Wall[], int trad);
+
+static DenoiseNHalfFunction* get_denoiseN_function_half(int BlockX, int BlockY)
+{
+  std::map<std::tuple<int, int>, DenoiseNHalfFunction*> func_degrain;
+  using std::make_tuple;
+#define MAKE_FN(x, y) func_degrain[make_tuple(x, y)] = DegrainN_half_C<x, y>;
+  MVTOOLS_BLOCKSIZES(MAKE_FN)
+#undef MAKE_FN
+  auto it = func_degrain.find(make_tuple(BlockX, BlockY));
+  return it != func_degrain.end() ? it->second : nullptr;
+}
 
 MDegrainN::DenoiseNFunction* MDegrainN::get_denoiseN_function(int BlockX, int BlockY, int _bits_per_pixel, bool _out16_flag, arch_t arch)
 {
@@ -670,6 +720,14 @@ MDegrainN::MDegrainN(
     bits_per_pixel_output = 16;
     pixelsize_output_shift = ilog2(pixelsize_output);
   }
+  half_flag = vi.IsFloat16();
+  if (half_flag) { // the float work frame
+    pixelsize_output = sizeof(float);
+    bits_per_pixel_output = 32;
+    pixelsize_output_shift = ilog2(pixelsize_output);
+  }
+  widen_flag = out16_flag || half_flag;
+  plane_copy_widen = half_flag ? plane_copy_half_to_float_c : plane_copy_8_to_16_c;
 
   _dst_short_pitch = ((nWidthP + 15) / 16) * 16;
   _dst_int_pitch = _dst_short_pitch;
@@ -728,6 +786,10 @@ MDegrainN::MDegrainN(
 
   _degrainluma_ptr = get_denoiseN_function(nBlkSizeX, nBlkSizeY, bits_per_pixel_super, out16_flag, arch);
   _degrainchroma_ptr = get_denoiseN_function(nBlkSizeX / xRatioUV_super, nBlkSizeY / yRatioUV_super, bits_per_pixel_super, out16_flag, arch);
+  if (half_flag) {
+    _degrainluma_ptr = get_denoiseN_function_half(nBlkSizeX, nBlkSizeY);
+    _degrainchroma_ptr = get_denoiseN_function_half(nBlkSizeX / xRatioUV_super, nBlkSizeY / yRatioUV_super);
+  }
 
   if (nBlkSizeX % xRatioUV_super || nBlkSizeY % yRatioUV_super)
     env_ptr->ThrowError("MDegrainN : block size %dx%d is not a multiple of the chroma subsampling (%dx%d)", nBlkSizeX, nBlkSizeY, xRatioUV_super, yRatioUV_super);
@@ -743,7 +805,9 @@ MDegrainN::MDegrainN(
 #ifdef INTEL_INTRINSICS
   if ((_cpuFlags & CPUF_SSE2) != 0)
   {
-    if(out16_flag)
+    if (half_flag)
+      LimitFunction = LimitChanges_srchalf_targetfloat_c;
+    else if(out16_flag)
       LimitFunction = LimitChanges_src8_target16_c; // todo SSE2
     else if (pixelsize_super == 1)
       LimitFunction = LimitChanges_sse2_new<uint8_t>;
@@ -757,7 +821,9 @@ MDegrainN::MDegrainN(
   else
 #endif // INTEL_INTRINSICS
   {
-    if (out16_flag)
+    if (half_flag)
+      LimitFunction = LimitChanges_srchalf_targetfloat_c;
+    else if (out16_flag)
       LimitFunction = LimitChanges_src8_target16_c; // todo SSE2
     else if (pixelsize_super == 1)
       LimitFunction = LimitChanges_c<uint8_t>;
@@ -786,8 +852,12 @@ MDegrainN::MDegrainN(
     else if (vi.IsYV24())
       vi.pixel_type = VideoInfo::CS_YUV444P16;
   }
+  if (half_flag) {
+    vi_work = vi;
+    vi_work.pixel_type = (vi.pixel_type & ~VideoInfo::CS_Sample_Bits_Mask) | VideoInfo::CS_Sample_Bits_32;
+  }
   // output frame format, processing size
-  vi_dst_ext = vi;
+  vi_dst_ext = half_flag ? vi_work : vi;
   vi_dst_ext.width = out16_as_8bit_double_width ? nWidthP * 2 : nWidthP;
   vi_dst_ext.height = nHeightP;
 }
@@ -834,6 +904,12 @@ static void plane_copy_8_to_16_c(uint8_t *dstp, int dstpitch, const uint8_t *src
 
   PVideoFrame src = child->GetFrame(n, env_ptr);
   PVideoFrame dst = has_at_least_v8 ? env_ptr->NewVideoFrameP(vi, &src) : env_ptr->NewVideoFrame(vi); // frame property support
+  // half: everything is written into the float work frame, dst gets it rounded at the end
+  PVideoFrame dstHalf;
+  if (half_flag) {
+    dstHalf = dst;
+    dst = env_ptr->NewVideoFrame(vi_work);
+  }
 
   _dst_ptr_arr[0] = YWPLAN(dst);
   _dst_ptr_arr[1] = UWPLAN(dst);
@@ -928,9 +1004,9 @@ static void plane_copy_8_to_16_c(uint8_t *dstp, int dstpitch, const uint8_t *src
 
   if ((_yuvplanes & YPLANE) == 0)
   {
-    if (_out16_flag) {
-      // copy 8 bit source to 16bit target
-      plane_copy_8_to_16_c(_dst_ptr_arr[0], _dst_pitch_arr[0],
+    if (widen_flag) {
+      // the source widened to the output type (8 -> 16 bit, half -> float)
+      plane_copy_widen(_dst_ptr_arr[0], _dst_pitch_arr[0],
         _src_ptr_arr[0], _src_pitch_arr[0],
         nWidthP, nHeightP);
     }
@@ -1003,7 +1079,7 @@ static void plane_copy_8_to_16_c(uint8_t *dstp, int dstpitch, const uint8_t *src
           bits_per_pixel_output
         );
       }
-      else if(pixelsize_super == 1)
+      else if(pixelsize_output == 1)
       {
         Short2Bytes(
           _dst_ptr_arr[0], _dst_pitch_arr[0],
@@ -1011,16 +1087,16 @@ static void plane_copy_8_to_16_c(uint8_t *dstp, int dstpitch, const uint8_t *src
           _covered_width, _covered_height
         );
       }
-      else if (pixelsize_super == 2)
+      else if (pixelsize_output == 2)
       {
         Short2Bytes_Int32toWord16(
           (uint16_t *)_dst_ptr_arr[0], _dst_pitch_arr[0],
           &_dst_int[0], _dst_int_pitch,
           _covered_width, _covered_height,
-          bits_per_pixel_super
+          bits_per_pixel_output
         );
       }
-      else if (pixelsize_super == 4)
+      else if (pixelsize_output == 4)
       {
         Short2Bytes_FloatInInt32ArrayToFloat(
           (float *)_dst_ptr_arr[0], _dst_pitch_arr[0],
@@ -1030,10 +1106,10 @@ static void plane_copy_8_to_16_c(uint8_t *dstp, int dstpitch, const uint8_t *src
       }
       if (_covered_width < nWidthP)
       {
-        if (_out16_flag) {
-          // copy 8 bit source to 16bit target
-          plane_copy_8_to_16_c(_dst_ptr_arr[0] + (_covered_width << pixelsize_output_shift), _dst_pitch_arr[0],
-            _src_ptr_arr[0] + _covered_width, _src_pitch_arr[0],
+        if (widen_flag) {
+          // the source widened to the output type (8 -> 16 bit, half -> float)
+          plane_copy_widen(_dst_ptr_arr[0] + (_covered_width << pixelsize_output_shift), _dst_pitch_arr[0],
+            _src_ptr_arr[0] + (_covered_width << pixelsize_super_shift), _src_pitch_arr[0],
             nWidthP - _covered_width, _covered_height
           );
         }
@@ -1047,9 +1123,9 @@ static void plane_copy_8_to_16_c(uint8_t *dstp, int dstpitch, const uint8_t *src
       }
       if (_covered_height < nHeightP) // bottom noncovered region
       {
-        if (_out16_flag) {
-          // copy 8 bit source to 16bit target
-          plane_copy_8_to_16_c(_dst_ptr_arr[0] + _covered_height * _dst_pitch_arr[0], _dst_pitch_arr[0],
+        if (widen_flag) {
+          // the source widened to the output type (8 -> 16 bit, half -> float)
+          plane_copy_widen(_dst_ptr_arr[0] + _covered_height * _dst_pitch_arr[0], _dst_pitch_arr[0],
             _src_ptr_arr[0] + _covered_height * _src_pitch_arr[0], _src_pitch_arr[0],
             nWidthP, nHeightP - _covered_height
           );
@@ -1097,6 +1173,15 @@ static void plane_copy_8_to_16_c(uint8_t *dstp, int dstpitch, const uint8_t *src
   if (edge_ext)
     crop_frame_into(dst, dstExt, nWidth, nHeight, planecount, nLogxRatioUV_super, nLogyRatioUV_super, pixelsize_output, env_ptr);
 
+  if (half_flag) {
+    static const int planes[3] = { PLANAR_Y, PLANAR_U, PLANAR_V };
+    for (int p = 0; p < planecount; p++)
+      float_to_half_plane(reinterpret_cast<uint16_t*>(dstHalf->GetWritePtr(planes[p])), dstHalf->GetPitch(planes[p]),
+        reinterpret_cast<const float*>(dst->GetReadPtr(planes[p])), dst->GetPitch(planes[p]),
+        dstHalf->GetRowSize(planes[p]) / sizeof(uint16_t), dstHalf->GetHeight(planes[p]));
+    dst = dstHalf;
+  }
+
   ClipFnc::copy_alpha(dst, src, vi, env_ptr);
   return (dst);
 }
@@ -1123,9 +1208,9 @@ void	MDegrainN::process_chroma(int plane_mask)
 {
   if ((_yuvplanes & plane_mask) == 0)
   {
-    if (_out16_flag) {
-      // copy 8 bit source to 16bit target
-      plane_copy_8_to_16_c(_dst_ptr_arr[P], _dst_pitch_arr[P],
+    if (widen_flag) {
+      // the source widened to the output type (8 -> 16 bit, half -> float)
+      plane_copy_widen(_dst_ptr_arr[P], _dst_pitch_arr[P],
         _src_ptr_arr[P], _src_pitch_arr[P],
         nWidthP >> nLogxRatioUV_super, nHeightP >> nLogyRatioUV_super
       );
@@ -1202,7 +1287,7 @@ void	MDegrainN::process_chroma(int plane_mask)
           bits_per_pixel_output
         );
       }
-      else if (pixelsize_super == 1)
+      else if (pixelsize_output == 1)
       {
         Short2Bytes(
           _dst_ptr_arr[P], _dst_pitch_arr[P],
@@ -1210,16 +1295,16 @@ void	MDegrainN::process_chroma(int plane_mask)
           _covered_width >> nLogxRatioUV_super, _covered_height >> nLogyRatioUV_super
         );
       }
-      else if (pixelsize_super == 2)
+      else if (pixelsize_output == 2)
       {
         Short2Bytes_Int32toWord16(
           (uint16_t *)_dst_ptr_arr[P], _dst_pitch_arr[P],
           &_dst_int[0], _dst_int_pitch,
           _covered_width >> nLogxRatioUV_super, _covered_height >> nLogyRatioUV_super,
-          bits_per_pixel_super
+          bits_per_pixel_output
         );
       }
-      else if (pixelsize_super == 4)
+      else if (pixelsize_output == 4)
       {
         Short2Bytes_FloatInInt32ArrayToFloat(
           (float *)_dst_ptr_arr[P], _dst_pitch_arr[P],
@@ -1230,10 +1315,10 @@ void	MDegrainN::process_chroma(int plane_mask)
 
       if (_covered_width < nWidthP)
       {
-        if (_out16_flag) {
-          // copy 8 bit source to 16bit target
-          plane_copy_8_to_16_c(_dst_ptr_arr[P] + ((_covered_width >> nLogxRatioUV_super) << pixelsize_output_shift), _dst_pitch_arr[P],
-            _src_ptr_arr[P] + (_covered_width >> nLogxRatioUV_super), _src_pitch_arr[P],
+        if (widen_flag) {
+          // the source widened to the output type (8 -> 16 bit, half -> float)
+          plane_copy_widen(_dst_ptr_arr[P] + ((_covered_width >> nLogxRatioUV_super) << pixelsize_output_shift), _dst_pitch_arr[P],
+            _src_ptr_arr[P] + ((_covered_width >> nLogxRatioUV_super) << pixelsize_super_shift), _src_pitch_arr[P],
             (nWidthP - _covered_width) >> nLogxRatioUV_super, _covered_height >> nLogyRatioUV_super
           );
         }
@@ -1247,9 +1332,9 @@ void	MDegrainN::process_chroma(int plane_mask)
       }
       if (_covered_height < nHeightP) // bottom noncovered region
       {
-        if (_out16_flag) {
-          // copy 8 bit source to 16bit target
-          plane_copy_8_to_16_c(_dst_ptr_arr[P] + (_dst_pitch_arr[P] * (_covered_height >> nLogyRatioUV_super)), _dst_pitch_arr[P],
+        if (widen_flag) {
+          // the source widened to the output type (8 -> 16 bit, half -> float)
+          plane_copy_widen(_dst_ptr_arr[P] + (_dst_pitch_arr[P] * (_covered_height >> nLogyRatioUV_super)), _dst_pitch_arr[P],
             _src_ptr_arr[P] + (_src_pitch_arr[P] * (_covered_height >> nLogyRatioUV_super)), _src_pitch_arr[P],
             nWidthP >> nLogxRatioUV_super, ((nHeightP - _covered_height) >> nLogyRatioUV_super)
           );
@@ -1330,9 +1415,9 @@ void	MDegrainN::process_luma_normal_slice(Slicer::TaskData &td)
 
       if (bx == nBlkXP - 1 && _covered_width < nWidthP) // right non-covered region
       {
-        if (_out16_flag) {
-          // copy 8 bit source to 16bit target
-          plane_copy_8_to_16_c(
+        if (widen_flag) {
+          // the source widened to the output type (8 -> 16 bit, half -> float)
+          plane_copy_widen(
             pDstCur + (_covered_width << pixelsize_output_shift), _dst_pitch_arr[0],
             pSrcCur + (_covered_width << pixelsize_super_shift), _src_pitch_arr[0],
             nWidthP - _covered_width, nBlkSizeY
@@ -1354,9 +1439,9 @@ void	MDegrainN::process_luma_normal_slice(Slicer::TaskData &td)
     if (by == nBlkYP - 1 && _covered_height < nHeightP) // bottom uncovered region
     {
       // luma
-      if (_out16_flag) {
-        // copy 8 bit source to 16bit target
-        plane_copy_8_to_16_c(
+      if (widen_flag) {
+        // the source widened to the output type (8 -> 16 bit, half -> float)
+        plane_copy_widen(
           pDstCur, _dst_pitch_arr[0],
           pSrcCur, _src_pitch_arr[0],
           nWidthP, nHeightP - _covered_height
@@ -1483,7 +1568,7 @@ void	MDegrainN::process_luma_overlap_slice(int y_beg, int y_end)
         // cast to match the prototype
         _oversluma16_ptr((uint16_t *)(pDstInt + xx), _dst_int_pitch, &tmp_block._d[0], tmpPitch << pixelsize_output_shift, winOver, nBlkSizeX);
       }
-      else if (pixelsize_super == 1)
+      else if (pixelsize_output == 1)
       {
         _oversluma_ptr(
           pDstShort + xx, _dst_short_pitch,
@@ -1491,11 +1576,11 @@ void	MDegrainN::process_luma_overlap_slice(int y_beg, int y_end)
           winOver, nBlkSizeX
         );
       }
-      else if (pixelsize_super == 2) {
-        _oversluma16_ptr((uint16_t *)(pDstInt + xx), _dst_int_pitch, &tmp_block._d[0], tmpPitch << pixelsize_super_shift, winOver, nBlkSizeX);
+      else if (pixelsize_output == 2) {
+        _oversluma16_ptr((uint16_t *)(pDstInt + xx), _dst_int_pitch, &tmp_block._d[0], tmpPitch << pixelsize_output_shift, winOver, nBlkSizeX);
       }
-      else { // pixelsize_super == 4
-        _oversluma32_ptr((uint16_t *)(pDstInt + xx), _dst_int_pitch, &tmp_block._d[0], tmpPitch << pixelsize_super_shift, winOver, nBlkSizeX);
+      else { // pixelsize_output == 4
+        _oversluma32_ptr((uint16_t *)(pDstInt + xx), _dst_int_pitch, &tmp_block._d[0], tmpPitch << pixelsize_output_shift, winOver, nBlkSizeX);
       }
 
       xx += nBlkSizeX - nOverlapX;
@@ -1564,9 +1649,9 @@ void	MDegrainN::process_chroma_normal_slice(Slicer::TaskData &td)
       if (bx == nBlkXP - 1 && _covered_width < nWidthP) // right non-covered region
       {
         // chroma
-        if (_out16_flag) {
-          // copy 8 bit source to 16bit target
-          plane_copy_8_to_16_c(
+        if (widen_flag) {
+          // the source widened to the output type (8 -> 16 bit, half -> float)
+          plane_copy_widen(
             pDstCur + ((_covered_width >> nLogxRatioUV_super) << pixelsize_output_shift), _dst_pitch_arr[P],
             pSrcCur + ((_covered_width >> nLogxRatioUV_super) << pixelsize_super_shift), _src_pitch_arr[P],
             (nWidthP - _covered_width) >> nLogxRatioUV_super/* real row_size */, rowsize /* bad name. it's height = nBlkSizeY >> nLogyRatioUV_super*/
@@ -1588,9 +1673,9 @@ void	MDegrainN::process_chroma_normal_slice(Slicer::TaskData &td)
     if (by == nBlkYP - 1 && _covered_height < nHeightP) // bottom uncovered region
     {
       // chroma
-      if (_out16_flag) {
-        // copy 8 bit source to 16bit target
-        plane_copy_8_to_16_c(
+      if (widen_flag) {
+        // the source widened to the output type (8 -> 16 bit, half -> float)
+        plane_copy_widen(
           pDstCur, _dst_pitch_arr[P],
           pSrcCur, _src_pitch_arr[P],
           nWidthP >> nLogxRatioUV_super, (nHeightP - _covered_height) >> nLogyRatioUV_super /* height */
@@ -1728,24 +1813,24 @@ void	MDegrainN::process_chroma_overlap_slice(int y_beg, int y_end)
           &tmp_block._d[0], tmpPitch << pixelsize_output_shift,
           winOverUV, nBlkSizeX >> nLogxRatioUV_super);
       }
-      else if (pixelsize_super == 1)
+      else if (pixelsize_output == 1)
       {
         _overschroma_ptr(
           pDstShort + xx, _dst_short_pitch,
           &tmp_block._d[0], tmpPitch,
           winOverUV, nBlkSizeX >> nLogxRatioUV_super);
-      } else if (pixelsize_super == 2)
+      } else if (pixelsize_output == 2)
       {
         _overschroma16_ptr(
           (uint16_t*)(pDstInt + xx), _dst_int_pitch, 
-          &tmp_block._d[0], tmpPitch << pixelsize_super_shift, 
+          &tmp_block._d[0], tmpPitch << pixelsize_output_shift, 
           winOverUV, nBlkSizeX >> nLogxRatioUV_super);
       }
-      else // if (pixelsize_super == 4)
+      else // if (pixelsize_output == 4)
       {
         _overschroma32_ptr(
           (uint16_t*)(pDstInt + xx), _dst_int_pitch,
-          &tmp_block._d[0], tmpPitch << pixelsize_super_shift,
+          &tmp_block._d[0], tmpPitch << pixelsize_output_shift,
           winOverUV, nBlkSizeX >> nLogxRatioUV_super);
       }
 

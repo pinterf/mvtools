@@ -50,6 +50,12 @@ private:
   //bool isse_flag;
   int cpuFlags;
   bool out16_flag; // 8 bit in, native 16 bit out (lsb=true: Stacked16 after it)
+  // 16 bit float (half) source and super: processed into a 32 bit float work frame (pixelsize_output 4),
+  // rounded to half once at the end (FLOAT16_PLAN.md)
+  bool half_flag;
+  bool widen_flag; // out16_flag or half_flag: the source copies are widened to the output type
+  void (*plane_copy_widen)(uint8_t *dstp, int dstpitch, const uint8_t *srcp, int srcpitch, int width, int height);
+  VideoInfo vi_work; // half_flag: the float twin of vi
   //int pixelsize, bits_per_pixel; // in MVFilter
   //int xRatioUV, yRatioUV; // in MVFilter
   int pixelsize_super; // PF not param, from create

@@ -731,6 +731,25 @@ void Short2Bytes_FloatInInt32ArrayToHalf(uint16_t *pDst, int nDstPitch, const fl
   }
 }
 
+void plane_copy_half_to_float_c(uint8_t *dstp, int dstpitch, const uint8_t *srcp, int srcpitch, int width, int height)
+{
+  half_to_float_plane(reinterpret_cast<float *>(dstp), dstpitch, reinterpret_cast<const uint16_t *>(srcp), srcpitch, width, height);
+}
+
+// as LimitChanges_float_c, the source is 16 bit float (half)
+void LimitChanges_srchalf_targetfloat_c(unsigned char *pDst, int nDstPitch, const unsigned char *pSrc, int nSrcPitch, int nWidth, int nHeight, float nLimit_f)
+{
+  for (int h = 0; h < nHeight; h++)
+  {
+    for (int i = 0; i < nWidth; i++) {
+      const float src = half_to_float(reinterpret_cast<const uint16_t *>(pSrc)[i]);
+      reinterpret_cast<float *>(pDst)[i] = clamp(reinterpret_cast<float *>(pDst)[i], src - nLimit_f, src + nLimit_f);
+    }
+    pDst += nDstPitch;
+    pSrc += nSrcPitch;
+  }
+}
+
 // As Overlaps_float_C, the source samples are 16 bit float (half), widened to float: the same sums as the float
 // version on the widened source. Here and not in overlap.h: only base instruction set code.
 template <int blockWidth, int blockHeight>

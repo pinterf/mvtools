@@ -401,8 +401,6 @@ static void check_out16_host(bool out16, const char* name, IScriptEnvironment* e
 AVSValue __cdecl Create_MVDegrainX(AVSValue args, void* user_data, IScriptEnvironment* env)
 {
   int level = (int)(intptr_t)user_data;
-  const char* const degrain_names[7] = { "", "MDegrain1", "MDegrain2", "MDegrain3", "MDegrain4", "MDegrain5", "MDegrain6" };
-  refuse_half_clips(args, degrain_names[level], env);
 
   int plane_param_index = 6; // base: MDegrain1
   int thsad_param_index = 4;
@@ -487,7 +485,6 @@ AVSValue __cdecl Create_MVDegrainX(AVSValue args, void* user_data, IScriptEnviro
 
 AVSValue __cdecl Create_MDegrainN(AVSValue args, void*, IScriptEnvironment* env)
 {
-  refuse_half_clips(args, "MDegrainN", env);
   int plane = args[6].AsInt(4);
   int YUVplanes;
 
