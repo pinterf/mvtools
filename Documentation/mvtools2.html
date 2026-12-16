@@ -31,7 +31,8 @@
         <li><a href="#mvtools">About MVTools</a></li>
         <li><a href="#version2">About MVTools version 2</a></li>
         <li><a href="#functions">Function descriptions</a>
-            (<a href="#overview">overview of the compensation and interpolation filters</a>)</li>
+            (<a href="#overview">overview of the compensation and interpolation filters</a>,
+            <a href="#bitdepth">vectors from a clip of another bit depth</a>)</li>
         <li><a href="#examples">Examples</a></li>
         <li>
             <a href="#disclaimer">
@@ -218,6 +219,37 @@
         conversion. MBlockFps is the block based (faster) alternative to MFlowFps. The temporal denoisers
         (MDegrain1-6, MDegrainN) compensate internally as MCompensate does and average the compensated frames.
     </p>
+    <h3><a name="bitdepth"></a>Vectors from a clip of another bit depth</h3>
+    <p>
+        The motion vectors and the clips they are used on are independent in bit depth (since 2.7.25) and in
+        subsampling (since 2.7.40). A vector clip holds only the motion and the SAD of each block; the consumers
+        (MCompensate, MDegrain1-6 / MDegrainN, the MFlow family, MBlockFps, MMask, MSCDetection, MShow) take the
+        pixels from their own source and super clip. So:
+    </p>
+    <ul>
+        <li>A 10-16 bit clip can be analysed from its 8 bit conversion (or from a prefiltered 8 bit version) and
+            processed in its full precision. The analysis in 8 bit is faster (smaller frames, faster SAD); the vectors
+            are usually as good.</li>
+        <li>32 bit float and 16 bit float (half) clips can only be processed this way: MAnalyse and MRecalculate take
+            8-16 bit clips.</li>
+    </ul>
+    <p>
+        What has to match: the frame size, and the <var>pel</var> of the consumers' super clip with the <var>pel</var>
+        of the super clip the vectors were made from. Use the same padding (<var>hpad</var>, <var>vpad</var>,
+        <var>edgepad</var>) too, the vectors may point that far. The consumers need only the finest level
+        (<var>levels</var>&nbsp;= 1 is enough for their super clip). The thresholds (<var>thSAD</var>,
+        <var>thSADC</var>, <var>thSCD1</var>, <var>limit</var>) are given in 8 bit scale and scaled internally to the
+        bit depth of the vectors (their SAD) and of the clip, so the same values work for any bit depth of the
+        consumers. MScaleVect <var>bits</var> changes the bit depth the vectors report (and scales their SAD).
+    </p>
+<pre>
+# c: a 16 bit, 32 bit float or 16 bit float (half) clip
+c8 = c.ConvertBits(8)                    # or a prefiltered 8 bit version
+s8 = c8.MSuper(pel=2)
+bv = s8.MAnalyse(isb=true, delta=1)
+fv = s8.MAnalyse(isb=false, delta=1)
+s  = c.MSuper(pel=2, levels=1)           # the same pel and padding, the finest level only
+c.MDegrain1(s, bv, fv, thSAD=400)        # or MCompensate(s, bv), MFlowFps(s, bv, fv, num=50), ...</pre>
     <h3>Common parameters</h3>
     <p>
         Filters that use motion vectors have common parameters.
@@ -2482,6 +2514,7 @@ Planar2Interleaved() # convert back to normal interleave YUY2
             marked as not implemented (ignored since 2.7.0.22). Overview table of the compensation and
             interpolation filters (start of section III). MSuper <var>pel</var>: the
             meaning of the word, the vectors and the compensation, the matching super clips, gain and cost.
+            Vectors from a clip of another bit depth (8 bit analysis for 16 bit, float or half processing).
         </li>
         <li>
             Fix: MSCDetection with a clip of another bit depth than the vectors' source (e.g. float or 16 bit clip, 8

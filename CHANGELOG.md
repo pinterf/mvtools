@@ -3,6 +3,7 @@ Change log
   - Documentation: MCompensate time (was missing: the cases and the use), MFlow tclip marked as not implemented
     (ignored since 2.7.0.22). Overview table of the compensation and interpolation filters (start of section III).
     MSuper pel: the meaning of the word, the vectors and the compensation, the matching super clips, gain and cost.
+    Vectors from a clip of another bit depth (8 bit analysis for 16 bit, float or half processing).
   - Fix: MSCDetection with a clip of another bit depth than the vectors' source (e.g. float or 16 bit clip,
     8 bit vectors): the mask was written in the vectors' sample size and bit depth (float: 0xFF bytes, 16 bit:
     Ysc=100 written as 0x6464). Now in the clip's format, Ysc in the clip's bit depth as documented. Planar RGB:
