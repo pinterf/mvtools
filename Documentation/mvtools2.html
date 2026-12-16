@@ -979,6 +979,7 @@ MDegrain1(super, bv, fv, thSAD=400)</pre>
 	float recursion (0),
 	int   thSAD (10000),
 	bool  fields (false),
+	float time (100.0),
 	int   thSCD1,
 	int   thSCD2,
 	bool  isse,
@@ -1057,6 +1058,32 @@ MDegrain1(super, bv, fv, thSAD=400)</pre>
         if set to true and <var>pel&nbsp;= 2, 4</var>, then we add appropriate
         vertical shift (by halfpixel) of fields for fieldbased video.
         Try using it for deinterlacing (not for denoising).
+    </p>
+    <p class="var">time</p>
+    <p>
+        Percent of the motion compensation, 0.0 to 100.0, default 100.0.
+        Each block is taken from the reference frame at its position moved by <var>time</var>/100 of its vector, and
+        written to its own place in the current frame.
+    </p>
+    <ul>
+        <li><var>time&nbsp;= 100</var>: full compensation, the reference frame moved onto the current frame. The usual
+            case: MCompensate as the input of a temporal filter (denoising), or for comparing frames.</li>
+        <li><var>time&nbsp;= 0</var>: no compensation, every block is copied from its own place of the reference frame:
+            the reference frame itself (except blocks over <var>thSAD</var> and scene changes, handled as for any
+            time).</li>
+        <li>Between: the reference frame moved part of the way, a picture at an intermediate time (e.g. 50 with
+            <var>delta&nbsp;= 1</var> vectors: halfway between the two frames). Only the blocks are moved, the two frames
+            are not blended. Every block of the grid is written, but at the edges of moving objects and at occlusions
+            some areas of the reference are taken twice and others not at all (doubled or missing details).
+            Useful where a block based, unblended picture is wanted, e.g. as a motion compensated
+            reference for a temporal filter at an intermediate time. For frame rate conversion use MFlowInter,
+            MFlowFps or MBlockFps, which blend both frames and handle occlusions.</li>
+    </ul>
+    <p>
+        The time is quantized to 1/256, and the moved vector is truncated to the vector precision, 1/<var>pel</var>
+        pixel (vector &times; time256 / 256 in integer, the vector in 1/<var>pel</var> pixel units). Overlap, <var>thSAD</var>, scene change, <var>tr</var> and
+        <var>fields</var> work the same for any time. Until 2.7.49 the recursion mode used this weight by mistake
+        instead of <var>recursion</var> (see there).
     </p>
     <p class="var">mt</p>
     <p>Enables internal multi-threading (through avstp.dll).</p>
@@ -1181,12 +1208,14 @@ MDegrain1(super, bv, fv, thSAD=400)</pre>
     </p>
     <p class="var">tclip</p>
     <p>
-        If set, the <var>time</var> parameter is ignored.
-        Then the time for the motion composation is applied pixel-wise.
-        Each component of each pixel of tclip gives the time to be applied to the
-        corresponding <var>source</var> clip pixel.
-        The time scale is 256, meaning that 0 doesn't compensate anything,
-        and 255 is an almost full compensation.
+        Not implemented: the clip is accepted and ignored, <var>time</var> is always used.
+    </p>
+    <p>
+        History: a per-pixel time clip of the mvtools2 2.6.0.5 version (the base of this branch). A clip of the source
+        format and size; each sample (0..255) gave the time scale (time256) of the vector at that pixel: 0 no
+        compensation, 255 almost full. So the amount of compensation could vary over the picture instead of the one
+        <var>time</var> value. When the 2.5.11.22 changes were merged (2.7.0.22) the time clip handling was taken out,
+        the parameter was kept for compatibility.
     </p>
 
     <h3>MMask</h3>
@@ -2402,6 +2431,10 @@ Planar2Interleaved() # convert back to normal interleave YUY2
 
     <p>2.7.50 (20261126)</p>
     <ul>
+        <li>
+            Documentation: MCompensate <var>time</var> (was missing: the cases and the use), MFlow <var>tclip</var>
+            marked as not implemented (ignored since 2.7.0.22).
+        </li>
         <li>
             Fix: MSCDetection with a clip of another bit depth than the vectors' source (e.g. float or 16 bit clip, 8
             bit vectors): the mask was written in the vectors' sample size and bit depth (float: 0xFF bytes, 16 bit:
