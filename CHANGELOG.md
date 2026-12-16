@@ -22,7 +22,7 @@ Change log
     wrote past its block buffer (crash). The buffer was sized for 2 byte samples.
   - MMask, MSCDetection, MShow: 16 bit float (half) clips. MMask, MShow: made in 32 bit float, rounded to half
     once; MSCDetection: the float values rounded.
-  - MDepan, MFinest do not take 16 bit float yet.
+  - MDepan does not take 16 bit float yet.
   - 16 bit float (half, AviSynth+ interface V15) clips are refused with an error by every filter. They report
     16 bits and 2 bytes per sample, as 16 bit integer, and were processed as such: wrong output, no error.
     avisynth.h updated to V15.
