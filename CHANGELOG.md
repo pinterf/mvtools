@@ -13,7 +13,8 @@ Change log
     scaled by the super's bit depth. Now copy and drawing follow the super clip (float too), the tolerance the vectors.
   - MSuper: 16 bit float (half) source. Made in 32 bit float, rounded to half once: the float super of the source,
     rounded.
-  - MCompensate: 16 bit float (half) source and super; overlap in float, rounded to half once. Not with recursion.
+  - MCompensate: 16 bit float (half) source and super; overlap in float, rounded to half once. With recursion: the
+    super frames widened to 32 bit float, the float recursion loop, rounded to half once.
   - MDegrain1-6, MDegrainN: 16 bit float (half) source and super; processed in 32 bit float (overlap, limit),
     rounded to half once.
   - MFlow, MFlowInter, MFlowFps, MFlowBlur, MBlockFps: 16 bit float (half) source and super; the frames read are

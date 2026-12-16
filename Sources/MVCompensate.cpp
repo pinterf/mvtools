@@ -68,9 +68,18 @@ MVCompensate::MVCompensate(
   // actual format can differ from the base clip of vectors
   pixelsize_super = super->GetVideoInfo().ComponentSize();
   bits_per_pixel_super = super->GetVideoInfo().BitsPerComponent();
+  half_super = super->GetVideoInfo().IsFloat16(); // float tmp buffer
+  // half with recursion: processed as float from widened super frames (the recursion value as set below)
+  half_widen = half_super && std::max(0, std::min(256, int(_recursionPercent / 100 * 256))) > 0;
+  if (half_widen) {
+    half_super = false; // no half paths: everything float
+    pixelsize_super = sizeof(float);
+    bits_per_pixel_super = 32;
+    vi_work = ClipFnc::float_twin(vi);
+    vi_super_work = ClipFnc::float_twin(super->GetVideoInfo());
+  }
   pixelsize_super_shift = ilog2(pixelsize_super);
   ovrBufferElementSize = pixelsize_super == 1 ? sizeof(short) : sizeof(int); // for 10-16 bits and float: 32 bit int or float tmp buffer
-  half_super = super->GetVideoInfo().IsFloat16(); // float tmp buffer
   ovrBufferElementSize_shift = ilog2(ovrBufferElementSize);
 
   planecount = ClipFnc::nbr_planes_processed(vi);
@@ -130,8 +139,6 @@ MVCompensate::MVCompensate(
     env_ptr->ThrowError("MCompensate: time must be 0.0 to 100.0");
   time256 = int(256 * _time100 / 100);
 
-  if (recursion > 0 && half_super)
-    env_ptr->ThrowError("MCompensate: recursion is not supported for 16 bit float (half) clips");
   if (recursion > 0 && nPel > 1)
   {
     env_ptr->ThrowError("MCompensate: recursion is not supported for Pel>1");
@@ -266,7 +273,7 @@ MVCompensate::MVCompensate(
     }
     nWidthP = edge_ext ? grid_w : nWidth;
     nHeightP = edge_ext ? grid_h : nHeight;
-    vi_dst_ext = vi;
+    vi_dst_ext = half_widen ? vi_work : vi;
     vi_dst_ext.width = nWidthP;
     vi_dst_ext.height = nHeightP;
   }
@@ -364,7 +371,7 @@ PVideoFrame __stdcall MVCompensate::GetFrame(int n, IScriptEnvironment* env_ptr)
   mvn = 0; // free
 
   PVideoFrame src = super->GetFrame(nsrc, env_ptr);
-  PVideoFrame dst = env_ptr->NewVideoFrame(vi); // frame property support later
+  PVideoFrame dst = env_ptr->NewVideoFrame(half_widen ? vi_work : vi); // frame property support later
   bool usable_flag = _mv_clip_ptr->IsUsable();
   int nref;
   _mv_clip_ptr->use_ref_frame(nref, usable_flag, super, nsrc, env_ptr);
@@ -376,6 +383,8 @@ PVideoFrame __stdcall MVCompensate::GetFrame(int n, IScriptEnvironment* env_ptr)
   if (usable_flag)
   {
     if (has_at_least_v8) env_ptr->copyFrameProps(src, dst); // frame property copy V8
+    if (half_widen) // after the property copy: the widened frame has none
+      src = ClipFnc::widen_half_frame(src, vi_super_work, env_ptr, cpuFlags);
     // edge_ext: the blocks are written into a frame of the block grid size, cropped back into dst below.
     // A reference, not a copy: a second PVideoFrame of dst would make it non-writable (GetWritePtr returns 0).
     PVideoFrame dstExt;
@@ -391,6 +400,8 @@ PVideoFrame __stdcall MVCompensate::GetFrame(int n, IScriptEnvironment* env_ptr)
     }
 
     PVideoFrame ref = super->GetFrame(nref, env_ptr);
+    if (half_widen)
+      ref = ClipFnc::widen_half_frame(ref, vi_super_work, env_ptr, cpuFlags);
 
     for (int p = 0; p < planecount; ++p) {
       const int plane = planes[p];
@@ -602,6 +613,8 @@ PVideoFrame __stdcall MVCompensate::GetFrame(int n, IScriptEnvironment* env_ptr)
       src = super->GetFrame(nsrc, env_ptr);
     }
     if (has_at_least_v8) env_ptr->copyFrameProps(src, dst); // frame property support v8
+    if (half_widen)
+      src = ClipFnc::widen_half_frame(src, vi_super_work, env_ptr, cpuFlags);
 
     for (int p = 0; p < planecount; ++p) {
       const int plane = planes[p];
@@ -633,6 +646,12 @@ PVideoFrame __stdcall MVCompensate::GetFrame(int n, IScriptEnvironment* env_ptr)
 
   _mv_clip_ptr = 0;
 
+  if (half_widen) {
+    PVideoFrame dstHalf = env_ptr->NewVideoFrame(vi);
+    if (has_at_least_v8) env_ptr->copyFrameProps(dst, dstHalf);
+    ClipFnc::narrow_to_half(dstHalf, dst, vi, cpuFlags);
+    dst = dstHalf;
+  }
   ClipFnc::copy_alpha_from(dst, _cclip_sptr, nsrc, vi, env_ptr); // alpha of the current frame
   return dst;
 }

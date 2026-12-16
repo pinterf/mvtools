@@ -64,6 +64,10 @@ private:
   // recursion: pLoop holds the previous result as a padded super (level 0); false until the first frame wrote it
   bool loop_valid;
   bool half_super; // 16 bit float (half) source and super: 2 byte copies, half overlap functions and store
+  // 16 bit float (half) with recursion: the super frames widened to float, the float code (pixelsize_super 4, float
+  // loop frame) into a float work frame (vi_work), rounded to half once. The loop keeps the unrounded float result.
+  bool half_widen;
+  VideoInfo vi_work, vi_super_work;
   bool fields;
   PClip super;
   //bool isse_flag;
