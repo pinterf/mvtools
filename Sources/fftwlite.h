@@ -80,9 +80,28 @@ struct FFTFunctionPointers {
   func_t fftw3_address(LPCSTR func) { return GetProcAddress(library, func); }
 #else
   void fftw3_open() {
+#ifdef __APPLE__
+    // Homebrew (brew install fftw): /opt/homebrew/lib on Apple silicon, /usr/local/lib on Intel; MacPorts:
+    // /opt/local/lib. dlopen finds a bare name only in /usr/local/lib and /usr/lib (and DYLD_LIBRARY_PATH).
+    // The threads library brings libfftw3f with it; without it the plain library is enough (threads optional).
+    // AVSMeter looks for these names in the plugin binary to check the dependency.
+    static const char *const names[] = {
+      "libfftw3f_threads.3.dylib", "/opt/homebrew/lib/libfftw3f_threads.3.dylib",
+      "/usr/local/lib/libfftw3f_threads.3.dylib", "/opt/local/lib/libfftw3f_threads.3.dylib",
+      "libfftw3f.3.dylib", "/opt/homebrew/lib/libfftw3f.3.dylib",
+      "/usr/local/lib/libfftw3f.3.dylib", "/opt/local/lib/libfftw3f.3.dylib" };
+    for (const char *name : names) {
+      library = dlopen(name, RTLD_NOW);
+      if (library != nullptr)
+        break;
+    }
+    if (library == nullptr)
+      throw std::runtime_error("libfftw3f_threads.3.dylib or libfftw3f.3.dylib not found. Please install fftw (Homebrew: brew install fftw)");
+#else
     library = dlopen("libfftw3f_threads.so.3", RTLD_NOW);
     if (library == nullptr)
       throw std::runtime_error("libfftw3f_threads.so.3 not found. Please install libfftw3-single3 (deb) or fftw-devel (rpm) package");
+#endif
     // sudo apt-get update
     // sudo apt-get install libfftw3-dev
     // sudo apt install libfftw3-3

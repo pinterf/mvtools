@@ -30,9 +30,9 @@ http://sam.zoy.org/wtfpl/COPYING for more details.
 	#define  WIN32_LEAN_AND_MEAN
 	#include <Windows.h>
 	#include <winnt.h>
-#elif defined (__APPLE__)
-	#include <libkern/OSAtomic.h>
 #endif
+// macOS: the GCC builtins below (clang), as on Linux. The OSAtomic functions are deprecated since macOS 10.12
+// (their branches returned excg instead of the found value on failure), the cmpxchg16b asm was x86 only.
 
 #include <cassert>
 
@@ -99,14 +99,6 @@ int32_t	Interlocked::cas (int32_t volatile &dest, int32_t excg, int32_t comp)
 		::LONG (excg),
 		::LONG (comp)
 	));
-
-#elif defined (__APPLE__)
-
-	return (::OSAtomicCompareAndSwap32Barrier (
-		comp,
-		excg,
-		const_cast <int32_t *> (reinterpret_cast <int32_t volatile *> (&dest))
-	) ? comp : excg);
 
 #elif defined (__GNUC__)
 
@@ -214,14 +206,6 @@ int64_t	Interlocked::cas (int64_t volatile &dest, int64_t excg, int64_t comp)
 
 	return (old);
 
-#elif defined (__APPLE__)
-
-	return (::OSAtomicCompareAndSwap64Barrier (
-		comp, 
-		excg, 
-		const_cast <int64_t *> (reinterpret_cast <int64_t volatile *> (&dest))
-	) ? comp : excg);
-
 #elif defined (__GNUC__)
 
 	return (__sync_val_compare_and_swap (&dest, comp, excg));
@@ -266,7 +250,7 @@ void	Interlocked::cas (Data128 &old, volatile Data128 &dest, const Data128 &excg
 {
 	assert (is_ptr_aligned_nz (&dest));
 
-#if defined (__APPLE__) || (defined (__CYGWIN__) && conc_WORD_SIZE == 64)
+#if defined (__CYGWIN__) && conc_WORD_SIZE == 64
 
 	old = comp;
 	__asm__ __volatile__

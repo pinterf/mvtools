@@ -18,7 +18,9 @@
 #ifndef __YUY2PLANES_H__
 #define __YUY2PLANES_H__
 
-#include <malloc.h>
+#ifdef _WIN32
+#include <malloc.h> // _aligned_malloc; elsewhere def.h maps it
+#endif
 #include "def.h"
 
 class YUY2Planes

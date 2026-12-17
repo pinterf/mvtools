@@ -48,7 +48,9 @@
 #include "SimpleResize.h"
 
 #include	"avisynth.h"
-#include	"malloc.h"
+#ifdef _WIN32
+#include <malloc.h> // _aligned_malloc; elsewhere def.h maps it
+#endif
 #ifdef INTEL_INTRINSICS
 #include <emmintrin.h>
 #endif

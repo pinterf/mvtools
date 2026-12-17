@@ -30,6 +30,7 @@ http://sam.zoy.org/wtfpl/COPYING for more details.
 #include "conc/def.h"
 
 #include <cstdint>
+#include <type_traits>
 
 
 
@@ -105,7 +106,11 @@ protected:
 
 private:
 
-	typedef intptr_t IntPtr;
+	// The pointer swap / cas reinterpret the pointer as this integer and call the int32_t / int64_t overloads
+	// (signed as the Windows Interlocked API: LONG, LONGLONG; the bits only pass through).
+	// intptr_t was the same type as int64_t (32 bit: int32_t) on Windows and Linux, but not on macOS: there
+	// intptr_t is long and int64_t is long long, distinct types, so no overload matched. Hence the exact type.
+	typedef std::conditional <sizeof (void *) == 8, int64_t, int32_t>::type IntPtr;
 	static_assert ((sizeof (IntPtr) >= sizeof (void *)), "");
 
 

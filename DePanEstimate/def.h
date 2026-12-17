@@ -36,7 +36,18 @@ http://sam.zoy.org/wtfpl/COPYING for more details.
 
 #if (defined(GCC) || defined(CLANG)) && !defined(_WIN32)
 #include <stdlib.h>
+#if defined(__APPLE__)
+// macOS: posix_memalign, no rule for the size. C11 aligned_alloc wants a size that is a multiple of the
+// alignment (glibc does not check it, macOS may return NULL), the callers ask e.g. sizeof(int) * width.
+static inline void *mv_aligned_malloc_posix(size_t size, size_t alignment)
+{
+  void *p = nullptr;
+  return posix_memalign(&p, alignment < sizeof(void *) ? sizeof(void *) : alignment, size) == 0 ? p : nullptr;
+}
+#define _aligned_malloc(size, alignment) mv_aligned_malloc_posix(size, alignment)
+#else
 #define _aligned_malloc(size, alignment) aligned_alloc(alignment, size)
+#endif
 #define _aligned_free(ptr) free(ptr)
 #endif
 
