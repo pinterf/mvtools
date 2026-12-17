@@ -221,11 +221,13 @@ void MVFlowBlur::FlowBlur(BYTE * pdst8, int dst_pitch, const BYTE *pref8, int re
 #ifdef INTEL_INTRINSICS
   if constexpr (sizeof(pixel_t) <= 2) {
     // the same results as the C (MaskFun_avx2.cpp, MaskFun_avx512b.cpp)
+#ifdef INTEL_INTRINSICS_AVX512
     if ((cpuFlags & CPUF_AVX512_BASE) == CPUF_AVX512_BASE) {
       FlowBlur_avx512b<pixel_t, nLOGPEL>(pdst8, dst_pitch * (int)sizeof(pixel_t), pref8, ref_pitch * (int)sizeof(pixel_t),
         VXFullB, VXFullF, VYFullB, VYFullF, VPitch, width, height, blur256, prec);
       return;
     }
+#endif
     if (cpuFlags & CPUF_AVX2) {
       FlowBlur_avx2<pixel_t, nLOGPEL>(pdst8, dst_pitch * (int)sizeof(pixel_t), pref8, ref_pitch * (int)sizeof(pixel_t),
         VXFullB, VXFullF, VYFullB, VYFullF, VPitch, width, height, blur256, prec);

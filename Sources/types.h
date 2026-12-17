@@ -31,6 +31,14 @@ http://sam.zoy.org/wtfpl/COPYING for more details.
 #define INTEL_INTRINSICS
 #endif
 
+// INTEL_INTRINSICS_AVX512: the AVX-512 code (*_avx512.cpp, *_avx512b.cpp and their dispatch), as in AviSynth+:
+// x64 only, with a compiler that supports it. CMake defines it (x64, MSVC 19.22+, GCC / Clang 9+), the files are
+// left out otherwise. The MSVC solution: MSVC 2019 16.2 (19.22) or newer, clang-cl; not the XP toolset (v141, 19.16),
+// where the files are excluded from the build.
+#if defined(_MSC_VER) && defined(INTEL_INTRINSICS) && !defined(INTEL_INTRINSICS_AVX512) && defined(_M_X64) && (_MSC_VER >= 1922 || defined(__clang__))
+#define INTEL_INTRINSICS_AVX512
+#endif
+
 typedef int sad_t;
 typedef int64_t bigsad_t; // 16 bit overflow cases
 

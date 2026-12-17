@@ -224,12 +224,15 @@ void MVFlow::Fetch(BYTE * pdst, int dst_pitch, const BYTE *pref, int ref_pitch, 
 #ifdef INTEL_INTRINSICS
   if constexpr (sizeof(pixel_t) <= 2) {
     // the same results as the C (MaskFun_avx2.cpp, MaskFun_avx512b.cpp)
-    const bool avx512 = (cpuFlags & CPUF_AVX512_BASE) == CPUF_AVX512_BASE;
-    if (avx512 || (cpuFlags & CPUF_AVX2)) {
-      auto k0 = avx512 ? FlowFetch_avx512b<pixel_t, 0> : FlowFetch_avx2<pixel_t, 0>;
-      auto k1 = avx512 ? FlowFetch_avx512b<pixel_t, 1> : FlowFetch_avx2<pixel_t, 1>;
-      auto k2 = avx512 ? FlowFetch_avx512b<pixel_t, 2> : FlowFetch_avx2<pixel_t, 2>;
-      auto k = nPel == 1 ? k0 : nPel == 2 ? k1 : k2;
+#ifdef INTEL_INTRINSICS_AVX512
+    if ((cpuFlags & CPUF_AVX512_BASE) == CPUF_AVX512_BASE) {
+      auto k = nPel == 1 ? FlowFetch_avx512b<pixel_t, 0> : nPel == 2 ? FlowFetch_avx512b<pixel_t, 1> : FlowFetch_avx512b<pixel_t, 2>;
+      k(pdst, dst_pitch, pref, ref_pitch, VXFull, VXPitch, VYFull, VYPitch, width, height, time256);
+      return;
+    }
+#endif
+    if (cpuFlags & CPUF_AVX2) {
+      auto k = nPel == 1 ? FlowFetch_avx2<pixel_t, 0> : nPel == 2 ? FlowFetch_avx2<pixel_t, 1> : FlowFetch_avx2<pixel_t, 2>;
       k(pdst, dst_pitch, pref, ref_pitch, VXFull, VXPitch, VYFull, VYPitch, width, height, time256);
       return;
     }

@@ -112,6 +112,7 @@ void FlowInterExtra_avx2(uint8_t *pdst8, int dst_pitch, const uint8_t *prefB8, c
   short *VXFullB, short *VXFullF, short *VYFullB, short *VYFullF, uint8_t *MaskB, uint8_t *MaskF,
   int VPitch, int width, int height, int time256,
   short *VXFullBB, short *VXFullFF, short *VYFullBB, short *VYFullFF);
+#ifdef INTEL_INTRINSICS_AVX512
 // MaskFun_avx512b.cpp (AVX-512 BASE: F, CD, BW, DQ, VL): 8 / 16 bit, the same results as the C kernels
 template<typename pixel_t, int NPELL2>
 void FlowInterSimple_avx512b(uint8_t *pdst8, int dst_pitch, const uint8_t *prefB8, const uint8_t *prefF8, int ref_pitch,
@@ -126,6 +127,7 @@ void FlowInterExtra_avx512b(uint8_t *pdst8, int dst_pitch, const uint8_t *prefB8
   short *VXFullB, short *VXFullF, short *VYFullB, short *VYFullF, uint8_t *MaskB, uint8_t *MaskF,
   int VPitch, int width, int height, int time256,
   short *VXFullBB, short *VXFullFF, short *VYFullBB, short *VYFullFF);
+#endif // INTEL_INTRINSICS_AVX512
 // MaskFun_neon.cpp (aarch64): 8 / 16 bit, the same results as the C kernels
 template<typename pixel_t, int NPELL2>
 void FlowInterSimple_neon(uint8_t *pdst8, int dst_pitch, const uint8_t *prefB8, const uint8_t *prefF8, int ref_pitch,
@@ -148,19 +150,23 @@ void FlowFetch_neon(uint8_t *pdst8, int dst_pitch, const uint8_t *pref8, int ref
 template<typename pixel_t, int NPELL2>
 void FlowFetch_avx2(uint8_t *pdst8, int dst_pitch, const uint8_t *pref8, int ref_pitch,
   const short *VXFull, int VXPitch, const short *VYFull, int VYPitch, int width, int height, int time256);
+#ifdef INTEL_INTRINSICS_AVX512
 template<typename pixel_t, int NPELL2>
 void FlowFetch_avx512b(uint8_t *pdst8, int dst_pitch, const uint8_t *pref8, int ref_pitch,
   const short *VXFull, int VXPitch, const short *VYFull, int VYPitch, int width, int height, int time256);
+#endif
 // MFlowBlur (MVFlowBlur::FlowBlur), 8 / 16 bit, the same results as the C (FlowBlurPixel in MaskFun.hpp).
 // MaskFun_avx2.cpp, MaskFun_avx512b.cpp
 template<typename pixel_t, int NPELL2>
 void FlowBlur_avx2(uint8_t *pdst8, int dst_pitch, const uint8_t *pref8, int ref_pitch,
   const short *VXFullB, const short *VXFullF, const short *VYFullB, const short *VYFullF,
   int VPitch, int width, int height, int blur256, int prec);
+#ifdef INTEL_INTRINSICS_AVX512
 template<typename pixel_t, int NPELL2>
 void FlowBlur_avx512b(uint8_t *pdst8, int dst_pitch, const uint8_t *pref8, int ref_pitch,
   const short *VXFullB, const short *VXFullF, const short *VYFullB, const short *VYFullF,
   int VPitch, int width, int height, int blur256, int prec);
+#endif
 /* in 2 5.11.22 
 void FlowInterSimple(BYTE * pdst, int dst_pitch, const BYTE *prefB, const BYTE *prefF, int ref_pitch,
   short *VXFullB, short *VXFullF, short *VYFullB, short *VYFullF, BYTE *MaskB, BYTE *MaskF,

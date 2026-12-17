@@ -16,7 +16,34 @@ project(${ProjectName} LANGUAGES CXX)
 
 Include("Files.cmake")
 
+# AVX-512 as in AviSynth+: INTEL_INTRINSICS_AVX512 only for x64 builds with a compiler supporting it
+# (MSVC 2019 16.2 (19.22) or newer, GCC / Clang 9.0 or newer). Otherwise the *_avx512.cpp, *_avx512b.cpp files
+# are left out; their dispatch is guarded by INTEL_INTRINSICS_AVX512.
+set(DEFINE_AVX512 FALSE)
+if(ENABLE_INTEL_SIMD AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+  if(MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|Intel") # native MSVC
+    if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 19.22)
+      set(DEFINE_AVX512 TRUE)
+    endif()
+  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 9.0)
+      set(DEFINE_AVX512 TRUE)
+    endif()
+  else() # Intel and other modern compilers
+    set(DEFINE_AVX512 TRUE)
+  endif()
+  if(NOT DEFINE_AVX512)
+    message(STATUS "Disabling AVX-512: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} is too old")
+  endif()
+endif()
+if(NOT DEFINE_AVX512)
+  list(FILTER MvTools2_Sources EXCLUDE REGEX ".*_avx512b?\\.(cpp|hpp|h)$")
+endif()
+
 add_library(${PluginName} SHARED ${MvTools2_Sources})
+if(DEFINE_AVX512)
+  target_compile_definitions(${PluginName} PRIVATE INTEL_INTRINSICS_AVX512)
+endif()
 
 set_target_properties(${PluginName} PROPERTIES "OUTPUT_NAME" "${PluginName}")
 if (MINGW)

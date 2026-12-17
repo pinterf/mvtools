@@ -34,6 +34,8 @@
 
 #include "MaskFun.h" // includes MaskFun.hpp (the C kernels, used for the row tails)
 #include "def.h"
+
+#ifdef INTEL_INTRINSICS_AVX512 // x64 builds with a compiler supporting AVX-512 (types.h); empty otherwise
 #include <immintrin.h>
 
 // 16 pixels from p widened to 32 bit lanes
@@ -392,3 +394,5 @@ FLOW_BLUR_INSTANTIATE(uint8_t, 2)
 FLOW_BLUR_INSTANTIATE(uint16_t, 0)
 FLOW_BLUR_INSTANTIATE(uint16_t, 1)
 FLOW_BLUR_INSTANTIATE(uint16_t, 2)
+
+#endif // INTEL_INTRINSICS_AVX512

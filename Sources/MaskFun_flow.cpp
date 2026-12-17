@@ -31,7 +31,9 @@ static void FlowInterSimple_Sel(int cpuFlags, FLOW_PARAMS)
 {
 #ifdef INTEL_INTRINSICS
   if constexpr (sizeof(pixel_t) <= 2) {
+#ifdef INTEL_INTRINSICS_AVX512
     if ((cpuFlags & CPUF_AVX512_BASE) == CPUF_AVX512_BASE) { FlowInterSimple_avx512b<pixel_t, NPELL2>(FLOW_ARGS); return; }
+#endif
     if (cpuFlags & CPUF_AVX2) { FlowInterSimple_avx2<pixel_t, NPELL2>(FLOW_ARGS); return; }
   }
 #endif
@@ -47,7 +49,9 @@ static void FlowInter_Sel(int cpuFlags, FLOW_PARAMS)
 {
 #ifdef INTEL_INTRINSICS
   if constexpr (sizeof(pixel_t) <= 2) {
+#ifdef INTEL_INTRINSICS_AVX512
     if ((cpuFlags & CPUF_AVX512_BASE) == CPUF_AVX512_BASE) { FlowInter_avx512b<pixel_t, NPELL2>(FLOW_ARGS); return; }
+#endif
     if (cpuFlags & CPUF_AVX2) { FlowInter_avx2<pixel_t, NPELL2>(FLOW_ARGS); return; }
   }
 #endif
@@ -63,7 +67,9 @@ static void FlowInterExtra_Sel(int cpuFlags, FLOW_PARAMS, short *VXFullBB, short
 {
 #ifdef INTEL_INTRINSICS
   if constexpr (sizeof(pixel_t) <= 2) {
+#ifdef INTEL_INTRINSICS_AVX512
     if ((cpuFlags & CPUF_AVX512_BASE) == CPUF_AVX512_BASE) { FlowInterExtra_avx512b<pixel_t, NPELL2>(FLOW_ARGS, VXFullBB, VXFullFF, VYFullBB, VYFullFF); return; }
+#endif
     if (cpuFlags & CPUF_AVX2) { FlowInterExtra_avx2<pixel_t, NPELL2>(FLOW_ARGS, VXFullBB, VXFullFF, VYFullBB, VYFullFF); return; }
   }
 #endif
