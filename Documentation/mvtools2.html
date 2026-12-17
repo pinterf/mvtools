@@ -2507,59 +2507,57 @@ Planar2Interleaved() # convert back to normal interleave YUY2
 
     <h2><a name="revisions"></a>VI) Revisions</h2>
 
-    <p>2.7.50 (20261126)</p>
+    <p>2.7.50 (20261217)</p>
     <ul>
         <li>
-            Documentation: MCompensate <var>time</var> (was missing: the cases and the use), MFlow <var>tclip</var>
-            marked as not implemented (ignored since 2.7.0.22). Overview table of the compensation and
-            interpolation filters (start of section III). MSuper <var>pel</var>: the
-            meaning of the word, the vectors and the compensation, the matching super clips, gain and cost.
-            Vectors from a clip of another bit depth (8 bit analysis for 16 bit, float or half processing).
+            Documentation: MCompensate <var>time</var> explained (what the values do, when to use them); MFlow
+            <var>tclip</var> marked as not implemented (ignored since 2.7.0.22). New: overview table of the
+            compensation and interpolation filters (start of section III); MSuper <var>pel</var>: what the word means,
+            how it makes the vectors and the compensation more precise, gain and cost; how to use vectors from a clip
+            of another bit depth (e.g. 8 bit analysis for 16 bit, float or half clips).
         </li>
         <li>
-            Fix: MSCDetection with a clip of another bit depth than the vectors' source (e.g. float or 16 bit clip, 8
-            bit vectors): the mask was written in the vectors' sample size and bit depth (float: 0xFF bytes, 16 bit:
-            Ysc=100 written as 0x6464). Now in the clip's format, Ysc in the clip's bit depth as documented. Planar RGB:
-            all planes are written, not only the first one byte by byte.
+            Fix: MSCDetection gave a wrong mask when the clip had another bit depth than the clip the vectors were
+            made from (e.g. 16 bit or float clip, 8 bit vectors): the mask was written as if the clip had the vectors'
+            bit depth (float: garbage values, 16 bit: Ysc=100 became 25700). Now Ysc is in the clip's bit depth, as
+            documented. Planar RGB: only the first plane was written, now all planes.
         </li>
         <li>
-            Fix: MCompensate recursion had no effect at the default time=100: the blend used the time weight instead of
-            the recursion weight (since 2.7.0.22). Also: the loop frame was used uninitialized (nondeterministic output)
-            and never padded, a scene change copied it shifted, a super of another bit depth than the vectors was
-            blended in the vectors' sample size. MT mode with recursion: MT_SERIALIZED (each frame depends on the
-            previous one).
+            Fix: MCompensate <var>recursion</var> did nothing at the default time=100: the blend used the wrong weight
+            (since 2.7.0.22). Also fixed with recursion: the output could differ from run to run (the previous result
+            was used before it was set), blocks pointing beyond the frame edge got wrong pixels, the picture was
+            shifted after a scene change, and a super clip of another bit depth than the vectors was blended wrongly.
+            With recursion the filter runs as MT_SERIALIZED: each frame needs the previous output.
         </li>
         <li>
-            Fix: MShow with a super clip of another bit depth than the vectors' source (e.g. float super, 8 bit
-            vectors): only part of the frame was copied, the vectors were drawn in the vectors' sample size, the
-            tolerance was scaled by the super's bit depth. Now copy and drawing follow the super clip (float too), the
-            tolerance the vectors.
+            Fix: MShow with a super clip of another bit depth than the vectors (e.g. float super, 8 bit vectors): only
+            part of the picture was shown and the vectors were drawn wrongly. <var>tol</var> was scaled to the super's
+            bit depth, now to the vectors' bit depth (the bit depth of the SAD).
         </li>
         <li>
-            16 bit float (half, Avisynth+ interface V15; avisynth.h updated to V15): MSuper, MCompensate (also with
-            recursion), MDegrain1-6, MDegrainN, MFlow, MFlowInter, MFlowFps, MFlowBlur, MBlockFps, MMask, MSCDetection
-            and MShow take half clips. The result is the 32 bit float result of the clips widened to float, rounded to
-            half once. The vectors come from an 8-16 bit clip, as for 32 bit float: MAnalyse and MRecalculate refuse
-            half clips, MDepan as well. (Half clips report 16 bits and 2 bytes per sample, as 16 bit integer: without
-            these checks they were processed as 16 bit integer.)
+            New: the 16 bit float (half) format of AviSynth+ 3.7.7 (interface V15; avisynth.h updated to V15). MSuper,
+            MCompensate (also with recursion), MDegrain1-6, MDegrainN, MFlow, MFlowInter, MFlowFps, MFlowBlur,
+            MBlockFps, MMask, MSCDetection and MShow take half clips. They compute in 32 bit float and round to half
+            once at the output: the result is the 32 bit float result converted to half. The vectors come from an 8-16
+            bit clip, as for 32 bit float clips: MAnalyse, MRecalculate and MDepan give an error for half clips (a
+            half clip reports 16 bits, like 16 bit integer, so it is checked explicitly).
         </li>
         <li>
-            Fix: MDegrainN with 32 bit float clips and block sizes over about 45x45 (48x64, 64x48, 64x64) with overlap
-            wrote past its block buffer (crash). The buffer was sized for 2 byte samples.
+            Fix: MDegrainN crashed with 32 bit float clips, overlap and block sizes 48x64, 64x48, 64x64: its block
+            buffer was sized for 16 bit samples.
         </li>
         <li>
-            SIMD, bit-identical to C, for 32 bit float and 16 bit float (half): the half &lt;-&gt; float plane
-            conversions (F16C with AVX2, NEON); MDegrain1-6, MDegrainN weighted sums (AVX2, half: F16C; NEON), the float
-            overlap accumulation (AVX2) and the limit (AVX2, NEON); MCompensate overlap (AVX2; NEON for half). x64,
-            1920x1080, bs16 ov8, ms/frame with MSuper and MAnalyse: MDegrain1 float 56.4 -&gt; 41.1, half 97.3 -&gt;
-            48.7; MDegrain3 float 76.8 -&gt; 48.6, half 137.8 -&gt; 55.4; MCompensate float 37.5 -&gt; 28.5, half 46.2
-            -&gt; 35.1.
+            Faster 32 bit float and half: new SIMD code (x86: AVX2, for half with F16C; aarch64: NEON), the same
+            results as the C code. The half &lt;-&gt; float conversions, MDegrain1-6 and MDegrainN (weighted sum,
+            overlap, limit), the MCompensate overlap. Milliseconds per frame, x64, 1920x1080, blksize=16, overlap=8,
+            MSuper and MAnalyse included: MDegrain1 float 56.4 -&gt; 41.1, half 97.3 -&gt; 48.7; MDegrain3 float 76.8
+            -&gt; 48.6, half 137.8 -&gt; 55.4; MCompensate float 37.5 -&gt; 28.5, half 46.2 -&gt; 35.1.
         </li>
         <li>
-            Fix (#72): MDegrain1-6, MDegrainN lsb=true failed on classic AviSynth 2.6 (and AviSynth+ before the high bit
-            depth formats) with "invalid pixel_type" at the first frame. Since 2.7.48: lsb=true uses the out16=true path,
-            whose 16 bit frames these hosts do not know. There the 16 bit result is held in an 8 bit frame of double width.
-            out16=true on such a host is an error at filter creation.
+            Fix (#72): MDegrain1-6, MDegrainN lsb=true failed on classic AviSynth 2.6 (and on AviSynth+ versions
+            without the high bit depth formats) with "invalid pixel_type" at the first frame (since 2.7.48: lsb=true
+            uses the out16=true code, whose 16 bit frames these hosts do not know). There the 16 bit result is now
+            held in an 8 bit frame of double width. out16=true on such a host gives an error at filter creation.
         </li>
         <li>
             Fix (#71): MBlockFps wrote past the chroma planes (crash, heap corruption) on bad vectors (scene change) with
@@ -2631,7 +2629,7 @@ Planar2Interleaved() # convert back to normal interleave YUY2
             the MFlow fetch), the same results as the C code. On a Raspberry Pi 5 (Cortex-A76, SD, pel=2, one thread) the
             kernels are 1.2-1.7x faster than C (the fetches wait for memory, NEON has no gather); run time MFlowFps 25-&gt;60
             mask=2 -16 %, MFlowInter -13 %, MFlowFps mask=1 -5 %, MFlow -3 %. MFlowBlur stays C on aarch64: a NEON kernel
-            gave no gain. (Internal: the flow kernel dispatch moved from MaskFun.cpp to MaskFun_flow.cpp.)
+            gave no gain.
         </li>
         <li>
             aarch64: the flow kernels, the vector / mask upsizer and the masks (occlusion, SAD, MMask) are computed without
@@ -2657,7 +2655,7 @@ Planar2Interleaved() # convert back to normal interleave YUY2
         <li>
             Fix: MMask kind=1 (SAD): the mask depended on thSCD1: thSCD1 above 16320 (e.g. 99999 to switch off the scene
             change detection) made it about 4x stronger. The normalization took the scaled thSCD1 / thSCD1, the scaling
-            clamps thSCD1 first; now a fixed reference is scaled (MVClip::ScaleSADFrom8x8). Since 2.7.17.22.
+            clamps thSCD1 first; now a fixed reference is scaled. Since 2.7.17.22.
             Only thSCD1 above 16320 was affected: with the default (400) and the usual values the mask was right
             (up to rounding steps of the scaling) and is unchanged.
         </li>
