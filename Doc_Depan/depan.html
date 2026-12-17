@@ -350,7 +350,8 @@ maximum alpha value instead, e.g. use <code>AddAlphaPlane(0)</code> before and t
 borders (default false). Since v2.16.<br>
 </p>
 <h3>DePanScenes function</h3>
-<p>Generate clip with pixel values =255 for defined plane at scenechange and pixel values =0 at rest frames,<br>
+<p>Generate clip with pixel values =255 (the maximum value: 10-16 bit e.g. 1023, 65535; float: 1.0 for luma, 0.5 for chroma)
+for defined plane at scenechange and pixel values =0 at rest frames,<br>
 using motion data previously calculated by DePanEstimate.<br>
 <br>
 May be used by AverageLuma function for conditional processing.</p>
@@ -367,7 +368,9 @@ May be used by AverageLuma function for conditional processing.</p>
 
 <h2>Features and limitations</h2>
 
-<p>&nbsp;&nbsp; 1. Works only in YV12 and YUY2 color formats.<br>
+<p>&nbsp;&nbsp; 1. Color formats (this version): Y, YUY2, planar YUV 4:2:0, 4:2:2, 4:4:4 (also 4:1:0, 4:1:1, 4:4:0), with or
+without alpha; planar RGB(A) in DePanStabilize. Bit depths: 8-16 bit, 32 bit float and 16 bit float (half,
+AviSynth+ 3.7.7). Half clips are processed in 32 bit float and rounded to half once. (Fizick's original: YV12 and YUY2.)<br>
 &nbsp;&nbsp;&nbsp; 2. Only pan and zoom motion (no rotation) are estimated, but
 it gives advance in speed and stability. Zoom estimation is not very precise.<br>
 &nbsp;&nbsp;&nbsp; 3. The source clip must be same length as motion data clip. <br>
