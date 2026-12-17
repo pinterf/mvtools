@@ -5,7 +5,7 @@ Motion estimation and compensation plugin for Avisynth+ and Avisynth v2.6 family
 Supporting Y, YUY2, YUV 4:2:0, 4:2:2, 4:4:4 (also 4:1:0, 4:1:1, 4:4:0, with or without alpha),
 planar RGB(A)* at native 8-16 bit depths, 32 bit float and 16 bit float (half, AviSynth+ 3.7.7)
 Still supporting Windows XP.
-Windows x86, x64 and ARM64; Linux x86-64 and aarch64
+Windows x86, x64 and ARM64; Linux x86-64 and aarch64; macOS (universal: arm64, x86_64)
 *in DepanStabilize
 
 Files: depan.dll, depanestimate.dll 
@@ -32,6 +32,8 @@ Change log (modifications by pinterf: https://github.com/pinterf/):
     DePanEstimate: practically the same motion for the float and the 8-16 bit version of a clip (the FFT rounds
     differently at other sample scales; a half clip gives the same motion as its 32 bit float version).
     DePanScenes: the scene change mark of float clips is 1.0 (luma) and 0.5 (chroma).
+  - macOS build (universal dylibs, see mvtools' README.md). FFTW: libfftw3f_threads.3.dylib or libfftw3f.3.dylib
+    (Homebrew: brew install fftw).
 
 - (20261029)
   Depan 2.16

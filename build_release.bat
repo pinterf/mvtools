@@ -11,12 +11,17 @@ rem    Win32\MSVC_XP, x64\MSVC_XP   Release_v141_xp, Visual Studio 2022 (mvtools
 rem                                 VS 2026 has no v141_xp toolset
 rem    ARM64\llvm-mingw             Windows on ARM64, cross-compiled with llvm-mingw
 rem                                 (build_arm64_mingw.bat, needs Ninja)
+rem    macOS\universal              macOS arm64 + x86_64 dylibs, cross-compiled with the clang
+rem                                 of llvm-mingw, ld64.lld and Apple's MacOSX.sdk, joined into
+rem                                 universal files (build_macos.bat, needs Ninja and Python)
 rem
 rem  Switches, 1 = build (default), 0 = skip; set them before the run,
 rem  e.g. "set BUILD_XP=0 && build_release.bat":
-rem    BUILD_CLANG  BUILD_XP  BUILD_ARM64
-rem  A missing VS 2022 or llvm-mingw skips that variant with a warning,
-rem  unless its switch was set explicitly.
+rem    BUILD_CLANG  BUILD_XP  BUILD_ARM64  BUILD_MACOS
+rem  A missing VS 2022, llvm-mingw or macOS tool skips that variant with a
+rem  warning, unless its switch was set explicitly.
+rem  macOS tools (defaults as in AviSynth+): MACOS_SDK the extracted MacOSX.sdk,
+rem  MACOS_LD lld as ld64.lld (see cmake\toolchains\clang-macos.cmake).
 rem
 rem  Detected, can be overridden from the environment:
 rem    VER         FileVersion of Sources\mvtools.rc
@@ -33,13 +38,17 @@ set "SRC=%~dp0"
 set "SRC=%SRC:~0,-1%"
 if not defined DEST_ROOT set "DEST_ROOT=%SRC%\build\release"
 if not defined LLVM_MINGW_ROOT set "LLVM_MINGW_ROOT=C:\avsplus_build_deps\llvm-mingw-20261020-ucrt-x86_64"
+if not defined MACOS_SDK set "MACOS_SDK=C:\avsplus_build_deps\MacOSX27.2.sdk"
+if not defined MACOS_LD  set "MACOS_LD=C:\avsplus_build_deps\macos-ld\ld64.lld.exe"
 set "SEVENZIP=%ProgramFiles%\7-Zip\7z.exe"
 
 set "_OVR_XP=%BUILD_XP%"
 set "_OVR_ARM64=%BUILD_ARM64%"
+set "_OVR_MACOS=%BUILD_MACOS%"
 if not defined BUILD_CLANG set "BUILD_CLANG=1"
 if not defined BUILD_XP    set "BUILD_XP=1"
 if not defined BUILD_ARM64 set "BUILD_ARM64=1"
+if not defined BUILD_MACOS set "BUILD_MACOS=1"
 
 rem ============================================================
 rem  DETECTION
@@ -98,6 +107,20 @@ if "%BUILD_ARM64%"=="1" if not exist "%LLVM_MINGW_ROOT%\bin\aarch64-w64-mingw32-
   echo WARNING: llvm-mingw not found at !LLVM_MINGW_ROOT!, skipping the ARM64 build
   set "BUILD_ARM64=0"
 )
+set "MACOS_MISSING="
+if not exist "%LLVM_MINGW_ROOT%\bin\clang++.exe" set "MACOS_MISSING=llvm-mingw clang at %LLVM_MINGW_ROOT%"
+if not exist "%MACOS_SDK%\SDKSettings.json"      set "MACOS_MISSING=Apple SDK at %MACOS_SDK%"
+if not exist "%MACOS_LD%"                        set "MACOS_MISSING=Mach-O linker at %MACOS_LD%"
+where python >nul 2>nul || set "MACOS_MISSING=python.exe on PATH"
+where ninja >nul 2>nul  || set "MACOS_MISSING=ninja.exe on PATH"
+if "%BUILD_MACOS%"=="1" if defined MACOS_MISSING (
+  if defined _OVR_MACOS (
+    echo ERROR: BUILD_MACOS was set, but this is missing: !MACOS_MISSING!
+    goto :fatal_exit
+  )
+  echo WARNING: skipping the macOS build, missing: !MACOS_MISSING!
+  set "BUILD_MACOS=0"
+)
 
 set "DEST=%DEST_ROOT%\%VER%"
 set "ARCHIVE=%DEST_ROOT%\mvtools-%VER%-with-depans%BUILD_DATE%.7z"
@@ -106,6 +129,7 @@ set TOTAL_BUILDS=0
 if "%BUILD_CLANG%"=="1" set /a TOTAL_BUILDS+=2
 if "%BUILD_XP%"=="1"    set /a TOTAL_BUILDS+=2
 if "%BUILD_ARM64%"=="1" set /a TOTAL_BUILDS+=1
+if "%BUILD_MACOS%"=="1" set /a TOTAL_BUILDS+=1
 set BUILDNUM=0
 
 echo.
@@ -113,7 +137,7 @@ echo ========================================================
 echo  MvTools2 release : %VER%  (%BUILD_DATE%)
 echo  Destination      : %DEST%
 echo  Archive          : %ARCHIVE%
-echo  ClangCL=%BUILD_CLANG%  MSVC_XP=%BUILD_XP%  ARM64=%BUILD_ARM64%
+echo  ClangCL=%BUILD_CLANG%  MSVC_XP=%BUILD_XP%  ARM64=%BUILD_ARM64%  MACOS=%BUILD_MACOS%
 echo  VS 2026 MSBuild  : !MSBUILD_2026!
 echo  VS 2022 MSBuild  : !MSBUILD_2022!
 echo ========================================================
@@ -153,6 +177,17 @@ call :copy_file "%A64_OUT%\DePan.dll" "%DEST%\ARM64\llvm-mingw\DePan.dll" || got
 call :copy_file "%A64_OUT%\DePanEstimate.dll" "%DEST%\ARM64\llvm-mingw\DePanEstimate.dll" || goto :fatal_exit
 :skip_arm64
 
+if not "%BUILD_MACOS%"=="1" goto :skip_macos
+set /a BUILDNUM+=1
+echo.
+echo [BUILD %BUILDNUM%/%TOTAL_BUILDS%] macOS arm64 + x86_64, universal
+call "%SRC%\build_macos.bat" || goto :fatal_exit
+mkdir "%DEST%\macOS\universal"
+for %%F in (libmvtools2.dylib libdepan.dylib libdepanestimate.dylib) do (
+  call :copy_file "%SRC%\out\macOS\universal\%%F" "%DEST%\macOS\universal\%%F" || goto :fatal_exit
+)
+:skip_macos
+
 rem ============================================================
 rem  DOCUMENTATION
 rem ============================================================
@@ -187,6 +222,7 @@ echo ========================================================
 echo  RELEASE BUILD COMPLETE: %DEST%
 echo ========================================================
 dir /s /b "%DEST%\*.dll"
+if "%BUILD_MACOS%"=="1" dir /s /b "%DEST%\*.dylib"
 endlocal
 exit /b 0
 

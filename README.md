@@ -4,7 +4,8 @@ Supporting Y, YUV 4:2:0, 4:2:2, 4:4:4 (also 4:1:0, 4:1:1, 4:4:0, with or without
 32 bit float and planar RGB in selected filters, YUY2 (converted to YV16 internally).\
 Still supporting Windows XP (v141_xp build).\
 Windows x86, x64 and ARM64 versions.\
-From December 20, 2020: Linux port; since 2.7.48 also Linux aarch64 (ARM64) with NEON optimizations.
+From December 20, 2020: Linux port; since 2.7.48 also Linux aarch64 (ARM64) with NEON optimizations.\
+Since 2.7.50: macOS, universal dylibs (arm64 with NEON, x86_64 with SSE2/AVX2/AVX-512), cross-compiled on Windows.
 
 Files: mvtools2.dll, and the DePan plugins depan.dll, depanestimate.dll (see README_depans.txt)
 
@@ -27,6 +28,8 @@ For more information see also documents folder.
   - Windows: libfftw3f-3.dll (or fftw3.dll) from http://www.fftw.org/ or look at ICL builds at http://forum.doom9.org/showthread.php?t=173229.
     Windows on ARM64 needs an ARM64 build of the dll, e.g. from the MSYS2 package mingw-w64-clang-aarch64-fftw (not tested).
   - Linux: libfftw3f_threads.so.3, package libfftw3-single3 (deb) or fftw-devel (rpm), x86-64 and aarch64 alike.
+  - macOS: libfftw3f_threads.3.dylib or libfftw3f.3.dylib (Homebrew: brew install fftw; found in /opt/homebrew/lib,
+    /usr/local/lib and MacPorts' /opt/local/lib).
   
 - MSVC builds may require Microsoft Visual C++ Redistributables https://www.visualstudio.com/downloads/
   (the Windows ARM64 llvm-mingw build links its C++ runtime statically, it needs nothing else).
@@ -117,6 +120,29 @@ In a CLANGARM64 shell:
 
 The NEON code paths are enabled automatically for the aarch64 target. The DLLs depend on the libc++
 runtime of the environment unless linked statically (add `-DCMAKE_SHARED_LINKER_FLAGS=-static` to the first cmake line).
+
+### macOS, cross-compiled on Windows (llvm-mingw clang, Apple's SDK)
+
+No Mac is needed to build, but one is needed to run the result. The setup is the one of the AviSynth+ macOS build
+(AviSynth+ docs: contributing/cross_macos.rst, which tells how to get each item):
+- llvm-mingw (the same as for the ARM64 build): its clang has the Darwin target built in
+- Apple's `MacOSX.sdk`, extracted from "Command Line Tools for Xcode" (default `C:\avsplus_build_deps\MacOSX27.2.sdk`)
+- lld as `ld64.lld.exe`, a hard link to llvm-mingw's `ld.lld.exe` next to its DLLs (default `C:\avsplus_build_deps\macos-ld`)
+- CMake, Ninja and Python on PATH
+
+From the project root:
+
+    build_macos.bat
+
+It builds arm64 (macOS 11.0 and later, NEON) and x86_64 (macOS 10.15 and later, SSE2/AVX2/AVX-512) in
+`build\macos_arm64`, `build\macos_x86_64` and joins them with `scripts\macho_lipo.py` (llvm-mingw has no lipo)
+into universal `out\macOS\universal\libmvtools2.dylib`, `libdepan.dylib`, `libdepanestimate.dylib`.
+Settings: `LLVM_MINGW_ROOT`, `MACOS_SDK`, `MACOS_LD`. The toolchain file is `cmake/toolchains/clang-macos.cmake`
+(`-DMVTOOLS_MACOS_ARCH=arm64|x86_64`, `-DMVTOOLS_MACOS_MIN=<deployment target>`). It takes the C++ library
+headers from the SDK (not llvm-mingw's): the plugins run with the libc++ of macOS, as AviSynth+ does.
+The x86_64 build shows the SDK warning "The selected platform is no longer supported by libc++" (deployment
+target 10.15, as AviSynth+'s x86_64 half); `-DMVTOOLS_MACOS_MIN=11.0` avoids it.
+On a Mac, the plain CMake build (as on Linux), one architecture per build, should work as well (not tested).
 
 ## Linux build instructions
 
