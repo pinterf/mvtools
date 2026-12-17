@@ -4,7 +4,8 @@ Change log
     implemented (ignored since 2.7.0.22). New: overview table of the compensation and interpolation filters (start of
     section III); MSuper pel: what the word means, how it makes the vectors and the compensation more precise, gain
     and cost; how to use vectors from a clip of another bit depth (e.g. 8 bit analysis for 16 bit, float or half
-    clips).
+    clips). Sections I and II: one "About" section and a history of the plugin (Manao, Fizick, Firesledge, the 2016
+    merge of the two lines, 2.7.x); the isse and planar parameters described as they work now.
   - macOS: universal dylibs (arm64 with NEON, x86_64 with SSE2/AVX2/AVX-512; macOS 11.0 / 10.15 and later),
     cross-compiled on Windows with the clang of llvm-mingw and Apple's SDK, as AviSynth+ (build_macos.bat,
     cmake/toolchains/clang-macos.cmake; build_release.bat: BUILD_MACOS). Built and checked for the right libc++

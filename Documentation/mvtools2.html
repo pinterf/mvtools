@@ -1,4 +1,4 @@
-﻿gf<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+﻿<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
 <html lang='en' xml:lang='en' xmlns="http://www.w3.org/1999/xhtml">
 
 <head>
@@ -11,25 +11,26 @@
     <h1>MVTools</h1>
     <h2>Abstract</h2>
     <table class="n">
-        <tr><td class="n"><b>Authors:      </b></td><td class="n">&nbsp;</td><td class="n">Manao, Tsp, TSchniede, SEt, Fizick (Alexander Balakhnin), Vit, Firesledge, pinterf</td></tr>
+        <tr><td class="n"><b>Authors:      </b></td><td class="n">&nbsp;</td><td class="n">Manao, Tsp, TSchniede, SEt, Fizick (Alexander Balakhnin), Vit, Firesledge, pinterf (Ferenc Pint&eacute;r)</td></tr>
         <tr><td class="n"><b>Version:      </b></td><td class="n">&nbsp;</td><td class="n">2.7.50</td></tr>
         <tr><td class="n"><b>git:          </b></td><td class="n">&nbsp;</td><td class="n"><a href="https://github.com/pinterf/mvtools/tree/mvtools-pfmod">https://github.com/pinterf/mvtools/tree/mvtools-pfmod</a></td></tr>
         <tr><td class="n"><b>Forum:        </b></td><td class="n">&nbsp;</td><td class="n"><a href="https://forum.doom9.org/showthread.php?t=173356">https://forum.doom9.org/showthread.php?t=173356</a></td></tr>
         <tr><td class="n"><b>Base versions:</b></td><td class="n">&nbsp;</td><td class="n">2.6.0.5 + 2.5.11.22</td></tr>
-        <tr><td class="n"><b>Base download:</b></td><td class="n">&nbsp;</td><td class="n">Contained in the Dither package, <a href="http://ldesoras.free.fr/prod.html#src_ditheravsi">http://ldesoras.free.fr/prod.html</a></td></tr>
         <tr><td class="n"><b>Category:     </b></td><td class="n">&nbsp;</td><td class="n">Misc Plugins</td></tr>
-        <tr><td class="n"><b>Requirements: </b></td><td class="n">&nbsp;</td><td class="n">YV12, YV16, YV24 or YUY2, Y, YUV420P10-16, YUV422P10-16, YUV444P10-16 for finding vectors;
-            since 2.7.48 also YA, YUVA, 4:1:0, 4:1:1, 4:4:0 (8-16 bit)</td></tr>
-        <tr><td class="n"><b>              </b></td><td class="n">&nbsp;</td><td class="n">8-32 bit Y(A), YUV(A) 420, 422, 444, 410, 411, 440 and planar RGB(A) for MSuper, MCompensate and MDegrains and MFlowXX family</td></tr>
-        <tr><td class="n"><b>Platforms:    </b></td><td class="n">&nbsp;</td><td class="n">Windows x86, x64 and ARM64 (since 2.7.48); Linux x86-64 and aarch64 (NEON, since 2.7.48)</td></tr>
+        <tr><td class="n"><b>Requirements: </b></td><td class="n">&nbsp;</td><td class="n">8-16 bit Y(A), YUV(A) 4:2:0, 4:2:2, 4:4:4, 4:1:0, 4:1:1, 4:4:0 and YUY2 for finding vectors
+            (MAnalyse, MRecalculate)</td></tr>
+        <tr><td class="n"><b>              </b></td><td class="n">&nbsp;</td><td class="n">8-16 bit, 32 bit float and 16 bit float (half, AviSynth+ 3.7.7) Y(A), YUV(A) 420, 422, 444, 410, 411, 440
+            and planar RGB(A) for MSuper, MCompensate, the MDegrain and the MFlow family (the vectors come from an 8-16 bit clip)</td></tr>
+        <tr><td class="n"><b>Platforms:    </b></td><td class="n">&nbsp;</td><td class="n">Windows x86, x64 and ARM64 (since 2.7.48); Linux x86-64 and aarch64 (NEON, since 2.7.48);
+            macOS arm64 and x86_64 (universal, since 2.7.50)</td></tr>
         <tr><td class="n"><b>License:      </b></td><td class="n">&nbsp;</td><td class="n">GPL</td></tr>
 
     </table>
 
     <h2>Table of contents</h2>
     <ol>
-        <li><a href="#mvtools">About MVTools</a></li>
-        <li><a href="#version2">About MVTools version 2</a></li>
+        <li><a href="#MVTools">About MVTools</a></li>
+        <li><a href="#history">History of the plugin</a></li>
         <li><a href="#functions">Function descriptions</a>
             (<a href="#overview">overview of the compensation and interpolation filters</a>,
             <a href="#bitdepth">vectors from a clip of another bit depth</a>)</li>
@@ -112,91 +113,111 @@
         easy find numerous scientific publications (use WWW search).
     </p>
     <p>
-        2.5.11.22 and 2.6.0.5 classic versions had some limitations, only progressive YV12, YUY2 video were supported.
-        Versions from 2.7.5.22 support all 420, 422, 444 planar YUV formats, 8 and 10-16 bits
-        with recent Avisynth Plus versions.
-        Since 2.7.40 almost all 8-32 bit Y, YUV and planar RGB colorspaces are supported for many filters.
-        Since 2.7.48 the formats of Avisynth+ interface V13 (Y with alpha (YA), 4:1:0, 4:1:1, 4:4:0 in all bit depths)
-        and clips with alpha (YUVA) are supported as well. The alpha plane is copied from the source, it is not processed.
-        Since 2.7.50 the 16 bit float (half) formats of Avisynth+ interface V15 are supported by MSuper and the filters
-        working on the source and super clips: the result is the 32 bit float result rounded to half once.
-        Except that for motion vector search only 8-16 bit Y or YUV clips are supported.
-
-        Use color format conversion and try using (smart) bob-deinterlace for
-        interlaced video (<code>SeparateFields</code> may works too with or without
-        <code>SelectEven</code>/<code>SelectOdd</code>).
+        How it works: <code>MSuper</code> prepares a "super" clip from the source: each frame together with its
+        downscaled copies (the levels of the hierarchical search) and, for subpixel precision (<var>pel</var>), its
+        upsampled versions. <code>MAnalyse</code> searches the vectors in the super clip, from the coarsest level to
+        the finest, and outputs a vector clip. The client functions (<code>MCompensate</code>, <code>MDegrain</code>,
+        <code>MFlowFps</code> and the others) take the source, a super clip and the vector clips.
+        See the <a href="#overview">overview of the compensation and interpolation filters</a>.
+    </p>
+    <p>
+        Formats: the motion search (<code>MAnalyse</code>, <code>MRecalculate</code>) works on 8-16 bit Y and YUV
+        clips (4:2:0, 4:2:2, 4:4:4, 4:1:0, 4:1:1, 4:4:0, with or without alpha). The filters working on the source and
+        super clips also take 32 bit float and 16 bit float (half, AviSynth+ 3.7.7) clips, many of them planar RGB(A)
+        as well: their vectors come from an 8-16 bit version of the clip (see
+        <a href="#bitdepth">vectors from a clip of another bit depth</a>). Half clips are processed in 32 bit float
+        and rounded to half once. The alpha plane is copied from the source, it is not processed. YUY2 is accepted
+        and converted to YV16 inside the filters (YV16 can be used directly).
+    </p>
+    <p>
+        Interlaced video: use (smart) bob-deinterlace before (<code>SeparateFields</code> may work too, with or
+        without <code>SelectEven</code>/<code>SelectOdd</code>).
         Some complex scripts (<code>QTGMC</code>, <code>TempGaussMC</code>,
         <code>MVBOB</code>, <code>MCBOB</code>) use MVTools for
-        <a href="http://forum.doom9.org/showthread.php?t=84725">
-            motion compensated
-            deinterlacing.
-        </a>
+        <a href="http://forum.doom9.org/showthread.php?t=84725">motion compensated deinterlacing</a>.
         Alternatively you can try to use
-        <a href="http://forum.doom9.org/showthread.php?t=101859">Motion plugin</a> by
-        mg262.
+        <a href="http://forum.doom9.org/showthread.php?t=101859">Motion plugin</a> by mg262.
+    </p>
+    <p>
+        CPU optimizations are chosen at runtime: on x86 SSE2 is enough, the SSE4.1, AVX2 and AVX-512 code is used when
+        the CPU has it (AVX-512: x64 builds of recent compilers, e.g. ClangCL, and the macOS x86_64 part);
+        on ARM64 (Windows, Linux, macOS) NEON. The SIMD code gives the same output as the C code; <var>isse</var>=false
+        runs the C code (for checking and debugging).
+    </p>
+    <p>
+        Multithreading: the filters work with AviSynth+ multithreading (<code>Prefetch</code>); each filter tells its
+        MT mode. In addition <code>MSuper</code>, <code>MAnalyse</code>, <code>MCompensate</code> and
+        <code>MDegrainN</code> have internal multithreading (<var>mt</var>=true) through the optional
+        <code>avstp.dll</code> (Windows, Visual Studio builds): copy it into the plugin folder to use it.
+    </p>
+    <p>
+        Note: <code>mvtools2.dll</code> (functions <code>MSuper</code>, <code>MAnalyse</code>, ...) is MVTools version 2;
+        version 1 (<code>mvtools.dll</code>, functions <code>MVAnalyse</code>, ...) is a different plugin, not developed
+        any more, see its own documentation (mvtools.html). The two can be loaded together.
     </p>
 
-    <h2><a name="version2"></a>II) About MVTools version 2</h2>
-    <p>
-        MVTools version 2 is a major internal and external upgrade.
-        Main goals of MVTools v2.X branch are clarity and stability
-        (in particular for multithreaded environment with multicore CPU) and of course
-        performance and memory usage improving.
-    </p>
-    <p>
-        Main mean for goals achievement is removing MVTools internal buffer
-        with mysterious (for many people) index (idx) and some other internal tricks
-        (see thread <a href="http://forum.doom9.org/showthread.php?t=131033">
-            MVTools
-            without idx
-        </a>).
-        To implement this without performance degradance we use normal effective
-        Avisynth cache and introduce new mandatory preparation stage (before motion
-        estimation by <code>MAnalyse</code>).
-        At this stage a new function <code>MSuper</code> will get source clip and
-        prepare special "super" clip with multilevel (hierarchical scaled) frames data
-        (in previous MVTools versions 0.X-1.X these multilevel datas were prepared,
-        saved and cached internally with idx as an index of pseudo-clip of these
-        "superframes").
-        The super clip is then used by both <code>MAnalyse</code> function and client
-        motion compensation functions.
-    </p>
-    <p>
-        Related syntax change: some <code>MAnalyse</code> parameters (pel, sharp)
-        are moved to <code>MSuper</code> function.
-    </p>
-    <p>
-        Other essential external change is replacing all named clips parameters by
-        unnamed (mandatory, without double-quotes in description) for normal work of
-        Avisynth implicit "last" clip.
-    </p>
-    <p>Also faster planar processing for YUY2 is implemented in v2.0.</p>
-    <p>
-        Since v2.2 <code>MVTools.dll</code> is renamed to
-        <code>mvtools2.dll</code>, and since v2.3 all functions are renamed from
-        MVxxx to Mxxx (e.g. from <code>MVAnalyse</code> to <code>MAnalyse</code>),
-        so you can continue to use old MVTools 1.x with your old scripts, and you
-        are able to use / make new scripts with MvTools 2.x without changing the
-        dll loading.
-    </p>
-    <p>
-        I also have an intention to remove (not implement) some obsolete functions
-        like MVDenoise, MVFlowFps2 (please, vote).
-    </p>
+    <h2><a name="history"></a><a name="version2"></a>II) History of the plugin</h2>
+    <ul>
+        <li>
+            <b>2004-2005, MVTools 0.1-0.9.9 (Manao):</b> the block matching motion estimation (<code>MVAnalyse</code>)
+            and the first client functions.
+        </li>
+        <li>
+            <b>2005-2008, MVTools 0.9.10-1.11 (Fizick, Alexander Balakhnin):</b> Fizick took over in October 2005
+            (1.0 in November 2005) and developed it to the well known MVTools v1: MVDegrain, MVFlowFps, MVFlowInter,
+            masks, true motion. Contributions by Tsp (1.8.4, 2007: internal cache, multithreading) and TSchniede (1.9.5,
+            2008: SAD from x264, CPU detection). The pre-analysed frames were kept in an internal buffer, selected by
+            the <var>idx</var> parameter.
+        </li>
+        <li>
+            <b>2008-2011, MVTools 2.0-2.5.11 (Fizick):</b> version 2 (2.0 alpha, September 2008) replaced the
+            <var>idx</var> buffer by the super clip of the new <code>MSuper</code>, cached by AviSynth like any other
+            clip (see the thread <a href="http://forum.doom9.org/showthread.php?t=131033">MVTools without idx</a>);
+            <var>pel</var> and <var>sharp</var> moved from the analysis to <code>MSuper</code>, the clip parameters
+            became unnamed (for the implicit "last" clip). The dll was renamed to <code>mvtools2.dll</code> (2.2) and the
+            functions from MVxxx to Mxxx (2.3), so that MVTools 1 and 2 can be used side by side. AviSynth 2.5 had YV12
+            as its only planar format, so 4:2:2 meant YUY2: MVTools 2 got a "planar YUY2" mode (<var>planar</var>
+            parameter), working with the YUY2-shaped planar layout of other plugins of that time. SEt (Pavel Skakov)
+            optimized MDegrain (2.4.2_mod, 2009). Fizick's 2.5 series ran until 2.5.11.3 (September 2011).
+        </li>
+        <li>
+            <b>2010-2012, 2.5.10 mod16 - 2.6.0.5 (Firesledge, Laurent de Soras):</b> a parallel line for his
+            Dither package: 16 bit output of MDegrain in stacked format (<var>lsb</var>), <code>MDegrainN</code> and the
+            multi-vector mode of <code>MAnalyse</code> (2.5.12), MStoreVect, MRestoreVect and MScaleVect from Vit's
+            MVExtras (2.5.14), internal multithreading through avstp.dll (2.6.0, March 2012). 2.6.0.5 (July 2012) was
+            the last of this line, widely used for years (e.g. by QTGMC and SMDegrain).
+            A fork by SVP (2.5.11.9-svp, 2012) made the analysis faster, mainly with chroma.
+        </li>
+        <li>
+            <b>2016, two lines join (pinterf, Ferenc Pint&eacute;r):</b> 2.7.0.1 (March 2016) continued from Firesledge's
+            2.6.0.5: the AviSynth 2.6 interface and a working x64 build. In the same weeks Fizick returned and released
+            2.5.11.20, .21 and .22 (April 2016), on his own 2.5.11 code: fixed MFlow, overlap in MBlockFps, partial
+            compensation (<var>time</var>) in MCompensate and MMask, better occlusion masks, the SAD mask, vectors of any
+            length in the MFlow family. 2.7.0.22 (April 2016) brought these into the 2.6.0.5 based code: a backport,
+            or rather a forward port, between two lines that had been apart for five years (multithreading, MDegrainN,
+            <var>lsb</var> on one side, the new features on the other). Not everything went over cleanly: the
+            <var>tclip</var> of MFlow was dropped, and a few of the ported parts were found wrong only years later and
+            fixed in 2.7.50 (the occlusion mask width at pel=2 and 4, Fizick's fix of 2.5.11.20 that was missed;
+            the MFlowFps forward vector at mask=0, pel=1; MCompensate <var>recursion</var>; the MFlowInter check of the
+            forward vectors). Since 2.7.0.22 the last number (.22) told the Fizick version merged in; it was dropped
+            at 2.7.22.
+        </li>
+        <li>
+            <b>2016-2021, 2.7.x (pinterf):</b> AviSynth+ high bit depths: 10-16 bit (2.7.5.22, November 2016, with
+            MDegrain4 and MDegrain5), 32 bit float (from 2.7.25, 2018), planar RGB and vectors independent of the format
+            of the processed clip (2.7.40, 2019); the inline assembly rewritten to intrinsics for x64 (2.7.1.22);
+            MSuper interpolators from the VapourSynth port mvtools-vs; MDegrain6; the Linux port (December 2020).
+        </li>
+        <li>
+            <b>2024-2026, 2.7.46-2.7.50 (pinterf, developed with AI assistance):</b> build updates (2.7.46);
+            Windows on ARM64 and Linux aarch64 with NEON code, the AviSynth+ V13 formats (YA, 4:1:0, 4:1:1, 4:4:0) and
+            clips with alpha, MAnalyse <var>search_coarse</var> from the SVP fork (2.7.48); right and bottom edge
+            processing (<var>edgepad</var>, 2.7.49); 16 bit float (half), macOS, AVX2/AVX-512/NEON code for the MFlow
+            family, and the fixes of the 2016 port (2.7.50). DePan and DePanEstimate (Fizick) are developed in the same
+            repository.
+        </li>
+    </ul>
     <p>Full list of changes see at <a href="#revisions">Revisions</a> section.</p>
-    <p>
-        Generally, new MVTools 2.0 should provide similar results as v1.11.4.
-        Algorithm improvements is planned in v2.1 and later.
-    </p>
-    <p>
-        Note: MVTools v1.x branch is not developed and not supported anymore
-        (by Fizick).
-    </p>
-    <p>
-        To benefit from native multi-threading, you'll have to install the
-        latest <code>avstp.dll</code> in your plugin folder.
-        This is recommended but not mandatory.
-    </p>
 
     <h2><a name="functions"></a>III) Function descriptions</h2>
     <h3><a name="overview"></a>Overview: compensation and interpolation filters</h3>
@@ -253,7 +274,7 @@ c.MDegrain1(s, bv, fv, thSAD=400)        # or MCompensate(s, bv), MFlowFps(s, bv
     <h3>Common parameters</h3>
     <p>
         Filters that use motion vectors have common parameters.
-        Those are the scene-change detection thresholds, and the <var>isse</var> MMX
+        Those are the scene-change detection thresholds, and the <var>isse</var>
         flag.
         They also use one or several vectors stream, which are produced by
         <code>MAnalyse</code>.
@@ -290,38 +311,24 @@ c.MDegrain1(s, bv, fv, thSAD=400)        # or MCompensate(s, bv), MFlowFps(s, bv
     </p>
     <p class="var">isse (bool, true)</p>
     <p>
-        Flag which allows to enable (if set to True) or
-        disable ISSE, MMX and other CPU optimizations (for debugging).
-        If your processor doesn't support CPU optimizations, it will be disabled
-        anyway (and you won't be able to activate them).
+        true: the SIMD code is used as far as the CPU supports it (x86: SSE2, SSE4.1, AVX2, AVX-512; ARM64: NEON),
+        chosen at runtime. false: the C code only, for checking and debugging. The output is the same.
+        (The name is historical: iSSE, the integer SSE of the Pentium III and Athlon, and MMX were the optimizations
+        of the first versions; that code is gone.)
     </p>
     <p class="var">planar (bool, false)</p>
     <p>
-        Flag to use special planar color format for YUY2
-        clips both for input and output of function.
-        It uses special trick for storing of frames with planar color data
-        organisation (separate Y, U, V planes in memory) in normal interleaved YUY2
-        frames format as a container.
-        This way we can avoid numerous internal interleaved to planar conversions and
-        increase speed.
-        You can convert normal interleaved YUY2 source clip to planar format with
-        <code>Interleaved2planar</code> function from
-        <a href="http://home.pages.at/kassandro/RemoveGrain/">
-            RemoveGrain plugin by
-            kassandro
-        </a>,
-        and convert final result by <code>Planar2interleaved</code> function.
-        This special planar YUY2 format is also supported by Removegrain plugin by
-        Kassandro, MaskTools2 plugin by Manao and some others.
-        This trick will not be needed in Avisynth v2.6 with native support of planar
-        YV16 format.
-        This paramenter is ignored for YV12 clips. Note: super clip is always planar.
+        Legacy, for YUY2 clips only (ignored otherwise). true: the input and output YUY2 clips hold "planar YUY2",
+        the layout of the AviSynth 2.5 era: there YV12 was the only planar format, and 4:2:2 meant YUY2, so plugins
+        (<code>Interleaved2Planar</code>, <code>Planar2Interleaved</code> of RemoveGrain or SSETools, MaskTools2 and
+        others) stored the Y, U and V planes side by side in a YUY2 frame to avoid the interleaved to planar
+        conversions. AviSynth 2.6 and AviSynth+ have native planar 4:2:2 (YV16), which needs none of this.
     </p>
     <p>
         Since 2.7.48 the filters convert a YUY2 source to YV16 internally and the result back to YUY2:
         with planar=false by ConvertToYV16 and ConvertToYUY2, with planar=true by repacking the planar YUY2 layout.
-        Both kinds of YUY2 work as before and give the same output, but planar=true has no speed benefit any more;
-        use YV16 clips directly if you can. The super clip of a YUY2 source is a YV16 clip.
+        Both kinds of YUY2 work as before and give the same output, planar=true has no speed benefit; use YV16 clips
+        directly if you can. The super clip of a YUY2 source is a YV16 clip.
         MDepan works on the YUY2 frames directly (its output is a data clip).
     </p>
 
@@ -2462,9 +2469,9 @@ forward = MAnalyse(superfilt, isb = false, blksize=16)
 forward_re = MRecalculate(super, forward, blksize=8, thSAD=100)
 backward_re = MRecalculate(super, backward, blksize=8, thSAD=100)
 MFlowFps(super, backward_re, forward_re, num=50, den=1)</pre>
-    <p>How to use planar option for faster processing of YUY2 (MDegrain3 example).
-       Since 2.7.48 this has no speed benefit (YUY2 is converted to YV16 inside the filters), the example is kept
-       for the old scripts:</p>
+    <p>The planar YUY2 option of the AviSynth 2.5 era (MDegrain3 example), kept for the old scripts.
+       Since 2.7.48 it has no speed benefit (YUY2 is converted to YV16 inside the filters); today use a YV16 clip,
+       or the YUY2 clip directly:</p>
 <pre class="src">LoadPlugin("SSEToolsS.dll") # for conversion functions
 AVISource("c:\test.avi") # or MPEG2Source, DirectShowSource, some previous filter, etc
 Interleaved2Planar() # convert clip to planar
@@ -2514,7 +2521,8 @@ Planar2Interleaved() # convert back to normal interleave YUY2
             <var>tclip</var> marked as not implemented (ignored since 2.7.0.22). New: overview table of the
             compensation and interpolation filters (start of section III); MSuper <var>pel</var>: what the word means,
             how it makes the vectors and the compensation more precise, gain and cost; how to use vectors from a clip
-            of another bit depth (e.g. 8 bit analysis for 16 bit, float or half clips).
+            of another bit depth (e.g. 8 bit analysis for 16 bit, float or half clips). Sections I and II: one "About" section and a history of the plugin (Manao, Fizick, Firesledge, the 2016 merge of
+            the two lines, 2.7.x); the isse and planar parameters described as they work now.
         </li>
         <li>
             macOS: universal dylibs (arm64 with NEON, x86_64 with SSE2/AVX2/AVX-512; macOS 11.0 / 10.15 and later),
