@@ -137,6 +137,9 @@ From the project root:
 It builds arm64 (macOS 11.0 and later, NEON) and x86_64 (macOS 10.15 and later, SSE2/AVX2/AVX-512) in
 `build\macos_arm64`, `build\macos_x86_64` and joins them with `scripts\macho_lipo.py` (llvm-mingw has no lipo)
 into universal `out\macOS\universal\libmvtools2.dylib`, `libdepan.dylib`, `libdepanestimate.dylib`.
+`build_release.bat` makes the macOS packages from them, as AviSynth+ does: a files-only `.tar.xz` (the `usr/local` layout,
+`scripts\make_macos_package.py`) and an installer `.pkg` (`scripts\make_macos_pkg.py`, a copy of the AviSynth+ one,
+made without Apple's tools: it installs to `/Library/MVTools2/<version>` and copies the plugins to `/usr/local/lib/avisynth`).
 Settings: `LLVM_MINGW_ROOT`, `MACOS_SDK`, `MACOS_LD`. The toolchain file is `cmake/toolchains/clang-macos.cmake`
 (`-DMVTOOLS_MACOS_ARCH=arm64|x86_64`, `-DMVTOOLS_MACOS_MIN=<deployment target>`). It takes the C++ library
 headers from the SDK (not llvm-mingw's): the plugins run with the libc++ of macOS, as AviSynth+ does.

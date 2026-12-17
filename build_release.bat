@@ -13,7 +13,10 @@ rem    ARM64\llvm-mingw             Windows on ARM64, cross-compiled with llvm-m
 rem                                 (build_arm64_mingw.bat, needs Ninja)
 rem    macOS\universal              macOS arm64 + x86_64 dylibs, cross-compiled with the clang
 rem                                 of llvm-mingw, ld64.lld and Apple's MacOSX.sdk, joined into
-rem                                 universal files (build_macos.bat, needs Ninja and Python)
+rem                                 universal files (build_macos.bat, needs Ninja and Python);
+rem                                 also as separate macOS packages, as AviSynth+ makes them:
+rem                                 ..._macOS_10.15+_universal-filesonly.tar.xz (usr/local layout)
+rem                                 and ..._macOS_10.15+_universal.pkg (installer; scripts\make_macos_*.py)
 rem
 rem  Switches, 1 = build (default), 0 = skip; set them before the run,
 rem  e.g. "set BUILD_XP=0 && build_release.bat":
@@ -124,6 +127,7 @@ if "%BUILD_MACOS%"=="1" if defined MACOS_MISSING (
 
 set "DEST=%DEST_ROOT%\%VER%"
 set "ARCHIVE=%DEST_ROOT%\mvtools-%VER%-with-depans%BUILD_DATE%.7z"
+set "MACOS_BASE=%DEST_ROOT%\mvtools-%VER%-with-depans%BUILD_DATE%_macOS_10.15+_universal"
 
 set TOTAL_BUILDS=0
 if "%BUILD_CLANG%"=="1" set /a TOTAL_BUILDS+=2
@@ -186,6 +190,16 @@ mkdir "%DEST%\macOS\universal"
 for %%F in (libmvtools2.dylib libdepan.dylib libdepanestimate.dylib) do (
   call :copy_file "%SRC%\out\macOS\universal\%%F" "%DEST%\macOS\universal\%%F" || goto :fatal_exit
 )
+rem  the separate macOS packages: files-only .tar.xz (keeps the file modes) and the installer .pkg made from it
+echo [MACOS] %MACOS_BASE%-filesonly.tar.xz, .pkg
+if exist "%MACOS_BASE%-filesonly.tar.xz" del "%MACOS_BASE%-filesonly.tar.xz"
+if exist "%MACOS_BASE%.pkg" del "%MACOS_BASE%.pkg"
+python -I "%SRC%\scripts\make_macos_package.py" --source "%SRC%" --dylibs "%SRC%\out\macOS\universal" ^
+  --out "%MACOS_BASE%-filesonly.tar.xz" --top "mvtools-%VER%-macOS"
+if errorlevel 1 ( echo ERROR: the macOS .tar.xz failed & goto :fatal_exit )
+python -I "%SRC%\scripts\make_macos_pkg.py" --tarxz "%MACOS_BASE%-filesonly.tar.xz" --version %VER% ^
+  --min-macos 10.15 --arch arm64,x86_64 --out "%MACOS_BASE%.pkg"
+if errorlevel 1 ( echo ERROR: the macOS .pkg failed & goto :fatal_exit )
 :skip_macos
 
 rem ============================================================
@@ -222,7 +236,7 @@ echo ========================================================
 echo  RELEASE BUILD COMPLETE: %DEST%
 echo ========================================================
 dir /s /b "%DEST%\*.dll"
-if "%BUILD_MACOS%"=="1" dir /s /b "%DEST%\*.dylib"
+if "%BUILD_MACOS%"=="1" dir /s /b "%DEST%\*.dylib" "%MACOS_BASE%*"
 endlocal
 exit /b 0
 

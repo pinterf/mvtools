@@ -1,4 +1,4 @@
-This package contains DLLs built with different compilers.
+This package contains the plugins built with different compilers, for Windows and macOS.
 
 Win32\ClangCL, x64\ClangCL
   LLVM clang-cl (Visual Studio 2026).
@@ -15,13 +15,24 @@ ARM64\llvm-mingw
   Windows on ARM64, built with llvm-mingw, NEON optimized.
   The C++ runtime is linked statically, no redistributable is needed.
 
-The CPU specific optimizations (up to AVX2 on x86) are chosen at runtime.
+macOS\universal
+  libmvtools2.dylib, libdepan.dylib, libdepanestimate.dylib for AviSynth+ on macOS (also released as
+  separate macOS packages: an installer .pkg and a files-only .tar.xz).
+  Universal files: arm64 (Apple silicon, macOS 11.0 and later, NEON) and x86_64 (Intel Macs,
+  macOS 10.15 and later, SSE2..AVX-512) in one file. Cross-compiled on Windows, not yet tested
+  on a Mac. Copy them into /usr/local/lib/avisynth (the plugin folder of AviSynth+) or load
+  them with LoadPlugin. Not notarized: if macOS blocks them after the download, remove the
+  quarantine flag: xattr -d com.apple.quarantine *.dylib
+
+The CPU specific optimizations are chosen at runtime: on x86 SSE2..AVX2, AVX-512 in the
+x64 ClangCL build (and the macOS x86_64 part); NEON on ARM64.
 
 mvtools2.dll of the Visual Studio builds requires the Microsoft Visual C++ Redistributable
 https://www.visualstudio.com/downloads/
 
 The DCT modes of MAnalyse/MRecalculate and DePanEstimate need the fftw3 single precision library:
 libfftw3f-3.dll (or fftw3.dll); Windows on ARM64 needs an ARM64 build of it.
+macOS: libfftw3f_threads.3.dylib or libfftw3f.3.dylib (Homebrew: brew install fftw).
 
 Which one to choose?
 

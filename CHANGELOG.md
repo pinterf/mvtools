@@ -9,8 +9,9 @@ Change log
   - macOS: universal dylibs (arm64 with NEON, x86_64 with SSE2/AVX2/AVX-512; macOS 11.0 / 10.15 and later),
     cross-compiled on Windows with the clang of llvm-mingw and Apple's SDK, as AviSynth+ (build_macos.bat,
     cmake/toolchains/clang-macos.cmake; build_release.bat: BUILD_MACOS). Built and checked for the right libc++
-    headers, not yet run on a Mac. Ported: the atomics (conc/Interlocked: no OSAtomic, no x86 asm), aligned allocation
-    (posix_memalign), the FFTW library names (Homebrew, MacPorts).
+    headers, not yet run on a Mac. Release packages as AviSynth+: an installer .pkg and a files-only .tar.xz
+    (scripts/make_macos_pkg.py, make_macos_package.py). Ported: the atomics (conc/Interlocked: no OSAtomic, no x86
+    asm), aligned allocation (posix_memalign), the FFTW library names (Homebrew, MacPorts).
   - Fix: MSCDetection gave a wrong mask when the clip had another bit depth than the clip the vectors were made from
     (e.g. 16 bit or float clip, 8 bit vectors): the mask was written as if the clip had the vectors' bit depth (float:
     garbage values, 16 bit: Ysc=100 became 25700). Now Ysc is in the clip's bit depth, as documented. Planar RGB: only
