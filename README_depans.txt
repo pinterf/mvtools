@@ -3,7 +3,7 @@ Depan and DepanEstimate
 
 Motion estimation and compensation plugin for Avisynth+ and Avisynth v2.6 family.
 Supporting Y, YUY2, YUV 4:2:0, 4:2:2, 4:4:4 (also 4:1:0, 4:1:1, 4:4:0, with or without alpha),
-planar RGB(A)* at native 8-16 bit depths
+planar RGB(A)* at native 8-16 bit depths, 32 bit float and 16 bit float (half, AviSynth+ 3.7.7)
 Still supporting Windows XP.
 Windows x86, x64 and ARM64; Linux x86-64 and aarch64
 *in DepanStabilize
@@ -20,10 +20,18 @@ http://avisynth.org.ru/depan/depan.html
 
 Change log (modifications by pinterf: https://github.com/pinterf/):
 
-- (20261216)
-  Depan, DepanEstimate
-  - 16 bit float (half, AviSynth+ interface V15) input is rejected with an error, as 32 bit float. It reports
-    16 bits, as 16 bit integer, and was processed as such. avisynth.h updated to V15.
+- (20261217)
+  Depan 2.17, DepanEstimate 2.14
+  - New: 32 bit float and 16 bit float (half, AviSynth+ 3.7.7, interface V15) clips. avisynth.h updated to V15.
+    DePan, DePanInterleave, DePanStabilize, DePanScenes, DePanEstimate (also info, show).
+    32 bit float: the same positions and weights as the integer interpolation (bilinear: 1/32 steps, bicubic:
+    1/256 steps), computed in float, not rounded and not limited (bicubic may overshoot at sharp edges, the 8-16
+    bit results are limited to 0..max). Empty borders: luma 0, chroma 0, alpha 0 or 1.0 (alphainvert).
+    16 bit float: processed as 32 bit float, rounded to half once at the end: the result is the 32 bit float
+    result converted to half. A half clip reports 16 bits, like 16 bit integer, so it is checked explicitly.
+    DePanEstimate: practically the same motion for the float and the 8-16 bit version of a clip (the FFT rounds
+    differently at other sample scales; a half clip gives the same motion as its 32 bit float version).
+    DePanScenes: the scene change mark of float clips is 1.0 (luma) and 0.5 (chroma).
 
 - (20261029)
   Depan 2.16

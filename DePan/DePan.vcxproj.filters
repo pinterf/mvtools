@@ -47,6 +47,9 @@
     <ClInclude Include="depan.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="depan_half.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="depanio.h">
       <Filter>Header Files</Filter>
     </ClInclude>

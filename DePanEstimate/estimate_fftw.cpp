@@ -74,6 +74,7 @@
 #include "depanio.h"
 #include "info.h"
 #include "estimate_fftw.h"
+#include "../DePan/depan_half.h"
 #include <mutex>
 #include <algorithm>
 
@@ -164,12 +165,12 @@ DePanEstimate_fftw::DePanEstimate_fftw(PClip _child, int _range, float _trust, i
 
   if (!vi.IsYUY2() && !vi.IsYUV() && !vi.IsYUVA())
     env->ThrowError("DePanEstimate: input must be Y(A), YUV(A) or YUY2!");
-  if (vi.IsFloatSample()) // 32 bit float, and 16 bit float (half, AviSynth+ V15)
-    env->ThrowError("DePanEstimate: float input (32 or 16 bit) is not supported!");
   // if (!vi.IsYV12() && !vi.IsYUY2())	env->ThrowError("DePanEstimate: input to filter must be in YV12 or YUY2!");
 
   pixelsize = vi.ComponentSize();
   bits_per_pixel = vi.BitsPerComponent();
+  half = vi.IsFloat16();
+  is_float32 = vi.BitsPerComponent() == 32;
 
   isYUY2 = vi.IsYUY2();
 
@@ -387,6 +388,7 @@ DePanEstimate_fftw::DePanEstimate_fftw(PClip _child, int _range, float _trust, i
     vi.width = depan_data_bytes(range * 2 + 1);
     vi.height = 4;  // safe value. depan need in 1 only, but 1 is not possible for YV12
   }
+  vi_work = half ? depan_float_twin(vi) : vi;
 
 
 }
@@ -443,6 +445,14 @@ DePanEstimate_fftw::~DePanEstimate_fftw() {
 //
 //  put source data to real array for FFT
 //
+// 16 bit float (half) sample, for frame_data2d<half_sample>
+struct half_sample { uint16_t bits; };
+static inline float sample_to_float(uint8_t v) { return v; }
+static inline float sample_to_float(uint16_t v) { return v; }
+static inline float sample_to_float(float v) { return v; }
+static inline float sample_to_float(half_sample v) { return half_to_float(v.bits); }
+
+// The motion search does not depend on the scale of the samples (8-16 bit, float 0..1): the same motion
 template <typename pixel_t>
 void DePanEstimate_fftw::frame_data2d(const BYTE * srcp0, int height, int src_width, int pitch, float * realdata, int winx, int winy, int winleft, int h0)
 {
@@ -459,7 +469,7 @@ void DePanEstimate_fftw::frame_data2d(const BYTE * srcp0, int height, int src_wi
     srcp += pitch*h0 + winleft * 2;		// offset of window data
     for (j = 0; j < winy; j++) {
       for (i = 0; i < winx; i += 1) {
-        realdata[i] = srcp[i * 2]; // real part
+        realdata[i] = sample_to_float(srcp[i * 2]); // real part
       }
       srcp += pitch;
       realdata += winxpadded;
@@ -470,8 +480,8 @@ void DePanEstimate_fftw::frame_data2d(const BYTE * srcp0, int height, int src_wi
     srcp += pitch*h0 + winleft;		// offset of window data
     for (j = 0; j < winy; j++) {
       for (i = 0; i < winx; i += 2) {
-        realdata[i] = srcp[i]; // real part
-        realdata[i + 1] = srcp[i + 1]; // real part
+        realdata[i] = sample_to_float(srcp[i]); // real part
+        realdata[i + 1] = sample_to_float(srcp[i + 1]); // real part
       }
       srcp += pitch; // P.F.
       realdata += winxpadded;
@@ -875,8 +885,8 @@ void  DePanEstimate_fftw::showcorrelation(float *correl, int winx, int winy, BYT
     correlp += winxpadded;
   }
 
-  // normalize to BYTE
-  norm = ((1 << bits_per_pixel) - 1) / (correlmax - correlmin); // P.F.
+  // normalize to BYTE (10-16 bit: to the maximum value; float: to 0..1)
+  norm = (sizeof(pixel_t) == 4 ? 1.0f : (float)((1 << bits_per_pixel) - 1)) / (correlmax - correlmin); // P.F.
 
   dstp += wintop*dst_pitch; // go to first line of window
 
@@ -886,8 +896,8 @@ void  DePanEstimate_fftw::showcorrelation(float *correl, int winx, int winy, BYT
     correlp = correl;
     for (j = 0; j < winy; j++) {
       for (i = 0; i < winx; i++) {
-        dstp[i << 1] = int((correlp[i] - correlmin)*norm); // real part
-        dstp[(i << 1) + 1] = 128; // U or V
+        dstp[i << 1] = (pixel_t)int((correlp[i] - correlmin)*norm); // real part (YUY2: 8 bit only)
+        dstp[(i << 1) + 1] = (pixel_t)128; // U or V
       }
       dstp += dst_pitch;
       correlp += winxpadded;
@@ -899,7 +909,10 @@ void  DePanEstimate_fftw::showcorrelation(float *correl, int winx, int winy, BYT
     correlp = correl;
     for (j = 0; j < winy; j++) {
       for (i = 0; i < winx; i++) {
-        dstp[i] = int((correlp[i] - correlmin)*norm); // real part
+        if constexpr (sizeof(pixel_t) == 4)
+          dstp[i] = (correlp[i] - correlmin)*norm; // real part
+        else
+          dstp[i] = int((correlp[i] - correlmin)*norm); // real part
       }
       dstp += dst_pitch;
       correlp += winxpadded;
@@ -909,6 +922,27 @@ void  DePanEstimate_fftw::showcorrelation(float *correl, int winx, int winy, BYT
 
 }
 
+
+fftwf_complex * DePanEstimate_fftw::get_plane_fft_any(const BYTE * srcp, int src_height, int src_width, int src_pitch, int nsrc, int *fftcachelist, int fftcachecapacity, fftwf_complex **fftcache, int winx, int winy, int winleft, int wintop, fftwf_plan plan)
+{
+  if (pixelsize == 1)
+    return get_plane_fft<uint8_t>(srcp, src_height, src_width, src_pitch, nsrc, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wintop, plan);
+  if (half)
+    return get_plane_fft<half_sample>(srcp, src_height, src_width, src_pitch, nsrc, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wintop, plan);
+  if (is_float32)
+    return get_plane_fft<float>(srcp, src_height, src_width, src_pitch, nsrc, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wintop, plan);
+  return get_plane_fft<uint16_t>(srcp, src_height, src_width, src_pitch, nsrc, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wintop, plan);
+}
+
+void DePanEstimate_fftw::showcorrelation_any(bool float_out, float *realcorrel, int winx, int winy, BYTE *dstp0, int dst_pitch, int winleft, int wintop)
+{
+  if (float_out || is_float32)
+    showcorrelation<float>(realcorrel, winx, winy, dstp0, dst_pitch, winleft, wintop);
+  else if (pixelsize == 1)
+    showcorrelation<uint8_t>(realcorrel, winx, winy, dstp0, dst_pitch, winleft, wintop);
+  else
+    showcorrelation<uint16_t>(realcorrel, winx, winy, dstp0, dst_pitch, winleft, wintop);
+}
 
 //
 // ****************************************************************************
@@ -930,7 +964,7 @@ int __stdcall DePanEstimate_fftw::SetCacheHints(int cachehints, int frame_range)
 
 // Fills the whole frame: luma 0, chroma neutral, alpha opaque.
 // For the motion data clip, where only the data area is written (deterministic output).
-// 8-16 bit only: 32 bit float input is rejected in the constructor
+// Float: chroma 0, alpha 1.0 (16 bit float: the half bits 0x3C00)
 static void clear_frame(PVideoFrame &dst, const VideoInfo &vi)
 {
   if (vi.IsYUY2()) {
@@ -944,7 +978,8 @@ static void clear_frame(PVideoFrame &dst, const VideoInfo &vi)
     }
     return;
   }
-  const int bits = vi.BitsPerComponent(); // 8-16
+  const int bits = vi.BitsPerComponent(); // 8-16, 32
+  const bool is_half = vi.IsFloat16();
   const bool has_uv = !vi.IsY() && !vi.IsYA();
   const bool has_alpha = vi.IsYUVA(); // YUVA and YA
   const int planes[4] = { PLANAR_Y, PLANAR_U, PLANAR_V, PLANAR_A };
@@ -952,14 +987,17 @@ static void clear_frame(PVideoFrame &dst, const VideoInfo &vi)
     const int plane = planes[i];
     if ((plane == PLANAR_U || plane == PLANAR_V) && !has_uv) continue;
     if (plane == PLANAR_A && !has_alpha) continue;
-    const int value = plane == PLANAR_Y ? 0 : plane == PLANAR_A ? (1 << bits) - 1 : 1 << (bits - 1);
+    const int value = plane == PLANAR_Y || bits == 32 || is_half ? (plane == PLANAR_A && is_half ? 0x3C00 : 0)
+      : plane == PLANAR_A ? (1 << bits) - 1 : 1 << (bits - 1);
     uint8_t *p = dst->GetWritePtr(plane);
     const int pitch = dst->GetPitch(plane);
     const int rowsize = dst->GetRowSize(plane);
     for (int y = 0; y < dst->GetHeight(plane); y++) {
       if (bits == 8)
         std::fill_n(p, rowsize, (uint8_t)value);
-      else
+      else if (bits == 32)
+        std::fill_n(reinterpret_cast<float *>(p), rowsize / 4, plane == PLANAR_A ? 1.0f : 0.0f);
+      else // 10-16 bit, 16 bit float (half)
         std::fill_n(reinterpret_cast<uint16_t *>(p), rowsize / 2, (uint16_t)value);
       p += pitch;
     }
@@ -1017,8 +1055,14 @@ PVideoFrame __stdcall DePanEstimate_fftw::GetFrame(int ndest, IScriptEnvironment
   const int src_height = src->GetHeight();
   // Request frame 'ndest' from the child (source) clip.
 
+  // 16 bit float (half) with info or show: the picture is made in a 32 bit float frame from a 32 bit float copy of
+  // the source frame, rounded to half at the end. The motion search reads the half source frames.
+  const bool half_out = half && (info != 0 || show != 0);
+  PVideoFrame src_out = half_out ? depan_widen_half_frame(src, vi_work, env) : src; // copied to the output
+
  // create output frame with crypted motion data info
-  PVideoFrame dst = has_at_least_v8 ? env->NewVideoFrameP(vi, &src) : env->NewVideoFrame(vi); // frame property support
+  const VideoInfo &vi_dst = half_out ? vi_work : vi;
+  PVideoFrame dst = has_at_least_v8 ? env->NewVideoFrameP(vi_dst, &src) : env->NewVideoFrame(vi_dst); // frame property support
   // (internal cosmetics) motion data clip: only the data area is written below, the rest was uninitialized
   if (info == 0 && show == 0)
     clear_frame(dst, vi);
@@ -1029,8 +1073,8 @@ PVideoFrame __stdcall DePanEstimate_fftw::GetFrame(int ndest, IScriptEnvironment
   int width = (isYUY2) ? src_width / 2 : src_width / pixelsize; //vi.width; // v 1.1, bug fixed in v.1.1.5 (we change vi.width !)
 
   // Process Y Luma Plane
-  const BYTE * srcp = src->GetReadPtr();
-  const int src_pitch = src->GetPitch();
+  const BYTE * srcp = src_out->GetReadPtr();
+  const int src_pitch = src_out->GetPitch();
   BYTE * dstp = dst->GetWritePtr();
   const int dst_pitch = dst->GetPitch();
   const int dst_rowsize = dst->GetRowSize();
@@ -1070,10 +1114,7 @@ PVideoFrame __stdcall DePanEstimate_fftw::GetFrame(int ndest, IScriptEnvironment
             cur_pitch = cur->GetPitch();//v1.6
 
             // get forward fft of src frame from cache or calculation
-            if(pixelsize==1)
-              fftcur = get_plane_fft<uint8_t>(curp, src_height, src_width, cur_pitch, ncur, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wtop, plan);
-            else // 16 bit P.F.
-              fftcur = get_plane_fft<uint16_t>(curp, src_height, src_width, cur_pitch, ncur, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wtop, plan);
+            fftcur = get_plane_fft_any(curp, src_height, src_width, cur_pitch, ncur, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wtop, plan);
 #ifdef _WIN32
             if (debug != 0) { // debug mode
               // output data for debugview utility
@@ -1096,10 +1137,7 @@ PVideoFrame __stdcall DePanEstimate_fftw::GetFrame(int ndest, IScriptEnvironment
             prev_pitch = prev->GetPitch();//v1.6
 
             // get forward fft of prev frame from cache or calculation
-            if (pixelsize == 1)
-              fftprev = get_plane_fft<uint8_t>(prevp, src_height, src_width, prev_pitch, ncur - 1, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wtop, plan); //v1.6
-            else // 16 bit P.F.
-              fftprev = get_plane_fft<uint16_t>(prevp, src_height, src_width, prev_pitch, ncur - 1, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wtop, plan); //v1.6
+            fftprev = get_plane_fft_any(prevp, src_height, src_width, prev_pitch, ncur - 1, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wtop, plan); //v1.6
 #ifdef _WIN32
             if (debug != 0) { // debug mode
               // output data for debugview utility
@@ -1122,10 +1160,7 @@ PVideoFrame __stdcall DePanEstimate_fftw::GetFrame(int ndest, IScriptEnvironment
             // copy full luma plane to fill borders
             env->BitBlt(dstp, dst_pitch, srcp, src_pitch, dst_rowsize, dst_height);
             // show corr
-            if (pixelsize == 1)
-              showcorrelation<uint8_t>(realcorrel, winx, winy, dstp, dst_pitch, winleft, wtop);
-            else
-              showcorrelation<uint16_t>(realcorrel, winx, winy, dstp, dst_pitch, winleft, wtop);
+            showcorrelation_any(half_out, realcorrel, winx, winy, dstp, dst_pitch, winleft, wtop);
           }
         }
         else { // ZOOM, calculate 2 data sets (left and right)
@@ -1147,16 +1182,8 @@ PVideoFrame __stdcall DePanEstimate_fftw::GetFrame(int ndest, IScriptEnvironment
             cur_pitch = cur->GetPitch(); //v1.6
 
             // get forward fft of src frame from cache or calculation
-            if (pixelsize == 1) // P.F.
-            {
-              fftcur = get_plane_fft<uint8_t>(curp, src_height, src_width, cur_pitch, ncur, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wtop, plan);//v1.6
-              fftcur2 = get_plane_fft<uint8_t>(curp, src_height, src_width, cur_pitch, ncur, fftcachelist2, fftcachecapacity, fftcache2, winx, winy, winleft2, wtop, plan);//v1.6
-            }
-            else
-            {
-              fftcur = get_plane_fft<uint16_t>(curp, src_height, src_width, cur_pitch, ncur, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wtop, plan);//v1.6
-              fftcur2 = get_plane_fft<uint16_t>(curp, src_height, src_width, cur_pitch, ncur, fftcachelist2, fftcachecapacity, fftcache2, winx, winy, winleft2, wtop, plan);//v1.6
-            }
+            fftcur = get_plane_fft_any(curp, src_height, src_width, cur_pitch, ncur, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wtop, plan);//v1.6
+            fftcur2 = get_plane_fft_any(curp, src_height, src_width, cur_pitch, ncur, fftcachelist2, fftcachecapacity, fftcache2, winx, winy, winleft2, wtop, plan);//v1.6
           }
 
           // check if fft of prev frame is in cache
@@ -1173,14 +1200,8 @@ PVideoFrame __stdcall DePanEstimate_fftw::GetFrame(int ndest, IScriptEnvironment
             prev_pitch = prev->GetPitch();//v1.6
 
             // get forward fft of prev frame from cache or calculation
-            if (pixelsize == 1) // P.F.
-            {
-              fftprev = get_plane_fft<uint8_t>(prevp, src_height, src_width, prev_pitch, ncur - 1, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wtop, plan);//v1.6
-              fftprev2 = get_plane_fft<uint8_t>(prevp, src_height, src_width, prev_pitch, ncur - 1, fftcachelist2, fftcachecapacity, fftcache2, winx, winy, winleft2, wtop, plan);//v1.6
-            } else {
-              fftprev = get_plane_fft<uint16_t>(prevp, src_height, src_width, prev_pitch, ncur - 1, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wtop, plan);//v1.6
-              fftprev2 = get_plane_fft<uint16_t>(prevp, src_height, src_width, prev_pitch, ncur - 1, fftcachelist2, fftcachecapacity, fftcache2, winx, winy, winleft2, wtop, plan);//v1.6
-            }
+            fftprev = get_plane_fft_any(prevp, src_height, src_width, prev_pitch, ncur - 1, fftcachelist, fftcachecapacity, fftcache, winx, winy, winleft, wtop, plan);//v1.6
+            fftprev2 = get_plane_fft_any(prevp, src_height, src_width, prev_pitch, ncur - 1, fftcachelist2, fftcachecapacity, fftcache2, winx, winy, winleft2, wtop, plan);//v1.6
           }
 
           // do estimation for left and right windows
@@ -1240,14 +1261,8 @@ PVideoFrame __stdcall DePanEstimate_fftw::GetFrame(int ndest, IScriptEnvironment
 
           if (show != 0 && ncur == ndest) {	// show correlation sufrace
             env->BitBlt(dstp, dst_pitch, srcp, src_pitch, dst_rowsize, dst_height);
-            if (pixelsize == 1) // P.F.
-            {
-              showcorrelation<uint8_t>(realcorrel, winx, winy, dstp, dst_pitch, winleft, wtop);
-              showcorrelation<uint8_t>(realcorrel2, winx, winy, dstp, dst_pitch, winleft2, wtop);
-            } else {
-              showcorrelation<uint16_t>(realcorrel, winx, winy, dstp, dst_pitch, winleft, wtop);
-              showcorrelation<uint16_t>(realcorrel2, winx, winy, dstp, dst_pitch, winleft2, wtop);
-            }
+            showcorrelation_any(half_out, realcorrel, winx, winy, dstp, dst_pitch, winleft, wtop);
+            showcorrelation_any(half_out, realcorrel2, winx, winy, dstp, dst_pitch, winleft2, wtop);
           }
         }
       }
@@ -1295,21 +1310,21 @@ PVideoFrame __stdcall DePanEstimate_fftw::GetFrame(int ndest, IScriptEnvironment
       env->BitBlt(dstp, dst_pitch, srcp, src_pitch, dst_rowsize, dst_height);
     }
     snprintf(messagebuf, sizeof(messagebuf), " DePanEstimate");
-    DrawString(dst, vi, xmsg, ymsg, messagebuf);//v1.6
+    DrawString(dst, vi_work, xmsg, ymsg, messagebuf);//v1.6
     if (motionx[ndest] == 0) {
       snprintf(messagebuf, sizeof(messagebuf), " SCENE CHANGE!");
-      DrawString(dst, vi, xmsg, ymsg + 1, messagebuf);
+      DrawString(dst, vi_work, xmsg, ymsg + 1, messagebuf);
     }
     snprintf(messagebuf, sizeof(messagebuf), " frame=%7d", ndest);
-    DrawString(dst, vi, xmsg, ymsg + 2, messagebuf);
+    DrawString(dst, vi_work, xmsg, ymsg + 2, messagebuf);
     snprintf(messagebuf, sizeof(messagebuf), " dx   =%7.2f", motionx[ndest]);
-    DrawString(dst, vi, xmsg, ymsg + 3, messagebuf);
+    DrawString(dst, vi_work, xmsg, ymsg + 3, messagebuf);
     snprintf(messagebuf, sizeof(messagebuf), " dy   =%7.2f", motiony[ndest]);
-    DrawString(dst, vi, xmsg, ymsg + 4, messagebuf);
+    DrawString(dst, vi_work, xmsg, ymsg + 4, messagebuf);
     snprintf(messagebuf, sizeof(messagebuf), " zoom =%7.5f", motionzoom[ndest]);
-    DrawString(dst, vi, xmsg, ymsg + 5, messagebuf);
+    DrawString(dst, vi_work, xmsg, ymsg + 5, messagebuf);
     snprintf(messagebuf, sizeof(messagebuf), " trust=%7.2f", trust[ndest]);
-    DrawString(dst, vi, xmsg, ymsg + 6, messagebuf);
+    DrawString(dst, vi_work, xmsg, ymsg + 6, messagebuf);
   }
 
   int nfirst = ndest - range;
@@ -1338,11 +1353,11 @@ PVideoFrame __stdcall DePanEstimate_fftw::GetFrame(int ndest, IScriptEnvironment
   if (!vi.IsY() && !vi.IsYA() && !isYUY2)
   { // all planar which is not grey
     // Process U plane
-    srcp = src->GetReadPtr(PLANAR_U);
+    srcp = src_out->GetReadPtr(PLANAR_U);
     dstp = dst->GetWritePtr(PLANAR_U);
 
     const int dst_pitchUV = dst->GetPitch(PLANAR_U);	// The pitch,height and width information
-    const int src_pitchUV = src->GetPitch(PLANAR_U);	// is guaranted to be the same for both
+    const int src_pitchUV = src_out->GetPitch(PLANAR_U);	// is guaranted to be the same for both
     const int dst_rowsizeUV = dst->GetRowSize(PLANAR_U);	// the U and V planes so we only the U
     const int dst_heightUV = dst->GetHeight(PLANAR_U);	//plane values and use them for V as well
     // copy plane
@@ -1352,7 +1367,7 @@ PVideoFrame __stdcall DePanEstimate_fftw::GetFrame(int ndest, IScriptEnvironment
 
   // ---------------------------------------------------------------------------
     // Process V plane
-    srcp = src->GetReadPtr(PLANAR_V);
+    srcp = src_out->GetReadPtr(PLANAR_V);
     dstp = dst->GetWritePtr(PLANAR_V);
     // copy plane
     if (info != 0 || show != 0) env->BitBlt(dstp, dst_pitchUV, srcp, src_pitchUV, dst_rowsizeUV, dst_heightUV);
@@ -1361,8 +1376,13 @@ PVideoFrame __stdcall DePanEstimate_fftw::GetFrame(int ndest, IScriptEnvironment
   }
 
   if (vi.IsYUVA() && (info != 0 || show != 0)) // YUVA and YA: copy alpha
-    env->BitBlt(dst->GetWritePtr(PLANAR_A), dst->GetPitch(PLANAR_A), src->GetReadPtr(PLANAR_A), src->GetPitch(PLANAR_A), dst->GetRowSize(PLANAR_A), dst->GetHeight(PLANAR_A));
+    env->BitBlt(dst->GetWritePtr(PLANAR_A), dst->GetPitch(PLANAR_A), src_out->GetReadPtr(PLANAR_A), src_out->GetPitch(PLANAR_A), dst->GetRowSize(PLANAR_A), dst->GetHeight(PLANAR_A));
 
+  if (half_out) { // the 32 bit float picture rounded to half
+    PVideoFrame dst_half = has_at_least_v8 ? env->NewVideoFrameP(vi, &src) : env->NewVideoFrame(vi);
+    depan_narrow_to_half(dst_half, dst, vi);
+    return dst_half;
+  }
   return dst;
 }
 

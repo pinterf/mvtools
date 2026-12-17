@@ -140,8 +140,6 @@ DePanScenes::DePanScenes(PClip _child, int _plane, const char * _inputlog, IScri
 
 	if (!vi.IsYUV() && !vi.IsYUVA() && !vi.IsYUY2())
 		env->ThrowError("DePanScenes: input to filter must be in Y(A), YUV(A) or YUY2!");
-  if (vi.IsFloatSample()) // 32 bit float, and 16 bit float (half, AviSynth+ V15)
-    env->ThrowError("DePanScenes: float input (32 or 16 bit) is not supported!");
 
 	if (plane <1 || plane > 7)
 		env->ThrowError("DePanScenes: Plane parameter must be from 1 to 7!");
@@ -226,7 +224,10 @@ PVideoFrame __stdcall DePanScenes::GetFrame(int ndest, IScriptEnvironment* env) 
 
   if (motionx[ndest] == MOTIONBAD) isSceneChange = true; // if any strictly =0,  than no good
 
-  int mark = isSceneChange ? (1 << bits_per_pixel) -1 : 0; // mark scenechange as max value
+  // mark scenechange as max value. Float: luma 1.0, chroma 0.5 (the top of the chroma range centered at 0);
+  // the bits of the value: 16 bit float (half) 0x3C00 / 0x3800, 32 bit float 0x3F800000 / 0x3F000000
+  const bool is_float = vi.IsFloatSample();
+  const int mark = isSceneChange && !is_float ? (1 << bits_per_pixel) - 1 : 0; // 8-16 bit
 
   // Construct a new frame based on the information of the current frame
   // contained in the "vi" struct.
@@ -255,6 +256,9 @@ PVideoFrame __stdcall DePanScenes::GetFrame(int ndest, IScriptEnvironment* env) 
       dst_pitch = dst->GetPitch(workplane);
 
       bool plane_match = (plane & (1 << p)) != 0;  // Y: &1  U: &2  V: &4
+      const bool chroma = workplane != PLANAR_Y;
+      const uint16_t mark16 = !isSceneChange ? 0 : is_float ? (chroma ? 0x3800 : 0x3C00) : (uint16_t)mark; // 10-16 bit, half
+      const uint32_t mark32 = !isSceneChange ? 0 : chroma ? 0x3F000000u : 0x3F800000u; // 32 bit float
 
       if (plane_match)
       {
@@ -265,9 +269,13 @@ PVideoFrame __stdcall DePanScenes::GetFrame(int ndest, IScriptEnvironment* env) 
             for (w = 0; w < src_width; w++)
               dstp[w] = mark;
           }
-          else {
+          else if (pixelsize == 2) { // 10-16 bit, 16 bit float
             for (w = 0; w < src_width; w++)
-              (reinterpret_cast<uint16_t *>(dstp))[w] = mark;
+              (reinterpret_cast<uint16_t *>(dstp))[w] = mark16;
+          }
+          else { // 32 bit float
+            for (w = 0; w < src_width; w++)
+              (reinterpret_cast<uint32_t *>(dstp))[w] = mark32;
           }
           srcp += src_pitch;
           dstp += dst_pitch;
@@ -275,19 +283,7 @@ PVideoFrame __stdcall DePanScenes::GetFrame(int ndest, IScriptEnvironment* env) 
       }
       else {
         // copy 
-        for (h = 0; h < src_height; h++)
-        {
-          if (pixelsize==1) {
-            for (w = 0; w < src_width; w++)
-              dstp[w] = srcp[w];
-          }
-          else {
-            for (w = 0; w < src_width; w++)
-              (reinterpret_cast<uint16_t *>(dstp))[w] = (reinterpret_cast<const uint16_t *>(srcp))[w];
-          }
-          srcp += src_pitch;
-          dstp += dst_pitch;
-        }
+        env->BitBlt(dstp, dst_pitch, srcp, src_pitch, src_width * pixelsize, src_height);
       }
     } // for
     if (vi.IsYUVA()) // YUVA and YA: copy alpha

@@ -33,6 +33,53 @@
 
 #include "depan.h"
 
+// Sample arithmetic of the compensation: int for 8-16 bit, float for 32 bit float.
+// 32 bit float: the same coefficient tables as the integer path (the same positions, weights / 32 or / 2048),
+// computed in float without rounding and without clamping to a range (float samples have no fixed range).
+// 16 bit float (half) is not processed here: the callers widen it to 32 bit float.
+template<typename pixel_t> struct depan_acc { using type = int; };
+template<> struct depan_acc<float> { using type = float; };
+
+// weighted sum scaled by 2^shift -> sample value. integer: rounded; float: exact scaling
+template<typename pixel_t, typename T>
+static inline typename depan_acc<pixel_t>::type descale(T sum, int shift)
+{
+  if constexpr (std::is_floating_point<pixel_t>::value)
+    return (float)sum * (1.0f / (float)(1 << shift));
+  else
+    return (int)((sum + ((T)1 << (shift - 1))) >> shift);
+}
+
+// float interpolation result -> sample value. integer: rounded (positive values); float: as is
+template<typename pixel_t>
+static inline typename depan_acc<pixel_t>::type round_f(float x)
+{
+  if constexpr (std::is_floating_point<pixel_t>::value)
+    return x;
+  else
+    return (int)(x + 0.5f);
+}
+
+// integer: limited to 0..pixel_max; float: not limited
+template<typename pixel_t, typename T>
+static inline pixel_t limit_px(T x, int pixel_max)
+{
+  if constexpr (std::is_floating_point<pixel_t>::value)
+    return (pixel_t)x;
+  else
+    return (pixel_t)std::max(std::min((int)x, pixel_max), 0);
+}
+
+// average of two samples. integer: rounded; float: exact
+template<typename pixel_t>
+static inline pixel_t avg2(pixel_t a, pixel_t b)
+{
+  if constexpr (std::is_floating_point<pixel_t>::value)
+    return (a + b) * 0.5f;
+  else
+    return (pixel_t)((a + b + 1) / 2);
+}
+
 /* moved to depan.h
 #define MIRROR_TOP 1
 #define MIRROR_BOTTOM 2
@@ -41,8 +88,9 @@
 */
 
 template <typename pixel_t>
-void compensate_plane_nearest2(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, int border, int blurmax, int bits_per_pixel)
+void compensate_plane_nearest2(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, float border, int blurmax, int bits_per_pixel)
 {
+  const pixel_t border_px = border >= 0 ? (pixel_t)border : (pixel_t)0; // used only when border >= 0
   dst_pitch /= sizeof(pixel_t);
   src_pitch /= sizeof(pixel_t);  // src_pitch = src->GetRowSize(plane) in bytes
   row_size /= sizeof(pixel_t);   // src_width = src->GetRowSize(plane) in bytes
@@ -68,7 +116,7 @@ void compensate_plane_nearest2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
   int inttr0;
   int *rowleftwork = new int[row_size];
 
-  int smoothed;
+  typename depan_acc<pixel_t>::type smoothed;
   int blurlen;
   int i;
 
@@ -135,7 +183,7 @@ void compensate_plane_nearest2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
             }
           }
           else if (border >= 0) {   // if shifted point is out of frame, fill using border value
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
 
 
@@ -143,7 +191,7 @@ void compensate_plane_nearest2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
       }
       else if (border >= 0) { // out lines
         for (row = 0; row < row_size; row++) {
-          dstp[row] = border;
+          dstp[row] = border_px;
         }
       }
 
@@ -209,13 +257,13 @@ void compensate_plane_nearest2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
             }
           }
           else  if (border >= 0) {   // if shifted point is out of frame, fill using border value
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
         } // end for
       }
       else  if (border >= 0) { // out lines
         for (row = 0; row < row_size; row++) {
-          dstp[row] = border;
+          dstp[row] = border_px;
         }
       }
 
@@ -259,7 +307,7 @@ void compensate_plane_nearest2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
             dstp[row] = srcp[hlow*src_pitch + rowleft];
           }
           else  if (border >= 0) {   // if shifted point is out of frame, fill using border value
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
         }
         xsrc += tr.dxx; // next
@@ -280,8 +328,9 @@ void compensate_plane_nearest2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
 //   t[0] = dxc, t[1] = dxx, t[2] = dxy, t[3] = dyc, t[4] = dyx, t[5] = dyy
 //
 template <typename pixel_t>
-void compensate_plane_bilinear2(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, int border, int blurmax, int bits_per_pixel)
+void compensate_plane_bilinear2(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, float border, int blurmax, int bits_per_pixel)
 {
+  const pixel_t border_px = border >= 0 ? (pixel_t)border : (pixel_t)0; // used only when border >= 0
   // work2row_size is work array, it must have size >= 2*row_size
   dst_pitch /= sizeof(pixel_t);
   src_pitch /= sizeof(pixel_t);  // src_pitch = src->GetRowSize(plane) in bytes
@@ -291,7 +340,7 @@ void compensate_plane_bilinear2(uint8_t *dstp8, int dst_pitch, const uint8_t * s
   const pixel_t *srcp = reinterpret_cast<const pixel_t *>(srcp8);
 
   int h, row;
-  int pixel;
+  typename depan_acc<pixel_t>::type pixel;
   int rowleft, hlow;
   float sx, sy;
   // float t0, t1, t2, t3, c0,c1,c2,c3;
@@ -311,7 +360,7 @@ void compensate_plane_bilinear2(uint8_t *dstp8, int dst_pitch, const uint8_t * s
 
   int w;
 
-  int smoothed;
+  typename depan_acc<pixel_t>::type smoothed;
   int blurlen;
 
   // for mirror
@@ -393,16 +442,16 @@ void compensate_plane_bilinear2(uint8_t *dstp8, int dst_pitch, const uint8_t * s
                                                                      // w = w0+rowleft;
                                                                      //  x,y point is in square: (rowleft,hlow) to (rowleft+1,hlow+1)
                                                                      // if ( (rowleft >= 0) && (rowleft<row_size-1)  )
-          dstp[row] = (intcoef2d[0] * srcp[w] + intcoef2d[1] * srcp[w + 1] \
-            + intcoef2d[2] * srcp[w + src_pitch] + intcoef2d[3] * srcp[w + src_pitch + 1] + (1 << 9)) >> 10; // i.e. divide by 32*32
-          dstp[row + 1] = (intcoef2d[0] * srcp[w + 1] + intcoef2d[1] * srcp[w + 2] \
-            + intcoef2d[2] * srcp[w + src_pitch + 1] + intcoef2d[3] * srcp[w + src_pitch + 2] + (1 << 9)) >> 10; // i.e. divide by 32*32
+          dstp[row] = descale<pixel_t>(intcoef2d[0] * srcp[w] + intcoef2d[1] * srcp[w + 1] \
+            + intcoef2d[2] * srcp[w + src_pitch] + intcoef2d[3] * srcp[w + src_pitch + 1], 10); // i.e. divide by 32*32
+          dstp[row + 1] = descale<pixel_t>(intcoef2d[0] * srcp[w + 1] + intcoef2d[1] * srcp[w + 2] \
+            + intcoef2d[2] * srcp[w + src_pitch + 1] + intcoef2d[3] * srcp[w + src_pitch + 2], 10); // i.e. divide by 32*32
           w += 2;
         }
         for (row = rowgoodendpaired - 1; row < rowgoodend; row++) { // if odd, process  very last
           w = w0 + inttr0 + row;
-          dstp[row] = (intcoef2d[0] * srcp[w] + intcoef2d[1] * srcp[w + 1] + \
-            intcoef2d[2] * srcp[w + src_pitch] + intcoef2d[3] * srcp[w + src_pitch + 1] + (1 << 9)) >> 10; // i.e. divide by 32*32
+          dstp[row] = descale<pixel_t>(intcoef2d[0] * srcp[w] + intcoef2d[1] * srcp[w + 1] + \
+            intcoef2d[2] * srcp[w + src_pitch] + intcoef2d[3] * srcp[w + src_pitch + 1], 10); // i.e. divide by 32*32
         }
         for (row = rowbadstart; row < rowbadend; row++) {
           rowleft = inttr0 + row;
@@ -433,7 +482,7 @@ void compensate_plane_bilinear2(uint8_t *dstp8, int dst_pitch, const uint8_t * s
             }
           }
           else  if (border >= 0) {   // if shifted point is out of frame, fill using border value
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
 
         } // end for
@@ -451,13 +500,13 @@ void compensate_plane_bilinear2(uint8_t *dstp8, int dst_pitch, const uint8_t * s
             dstp[row] = srcp[w0 + row_size + row_size - rowleft - 2];
           }
           else  if (border >= 0) { // left or right
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
         }
       }
       else  if (border >= 0) { // out lines
         for (row = 0; row < row_size; row++) {
-          dstp[row] = border;
+          dstp[row] = border_px;
         }
       }
 
@@ -517,8 +566,8 @@ void compensate_plane_bilinear2(uint8_t *dstp8, int dst_pitch, const uint8_t * s
 
             // pixel = ( intcoef[iy2]*(intcoef[ix2]*srcp[w] + intcoef[ix2+1]*srcp[w+1] ) + \
             //           intcoef[iy2+1]*(intcoef[ix2]*srcp[w+src_pitch] + intcoef[ix2+1]*srcp[w+src_pitch+1] ) )/1024;
-            pixel = (intcoef2dzoom[ix2] * srcp[w] + intcoef2dzoom[ix2 + 1] * srcp[w + 1] + \
-              intcoef2dzoom[ix2 + 66] * srcp[w + src_pitch] + intcoef2dzoom[ix2 + 67] * srcp[w + src_pitch + 1] + (1 << 9)) >> 10; // v1.6
+            pixel = descale<pixel_t>(intcoef2dzoom[ix2] * srcp[w] + intcoef2dzoom[ix2 + 1] * srcp[w + 1] + \
+              intcoef2dzoom[ix2 + 66] * srcp[w + src_pitch] + intcoef2dzoom[ix2 + 67] * srcp[w + src_pitch + 1], 10); // v1.6
 
             // dstp[row] = std::max(std::min(pixel,255),0);
             dstp[row] = pixel;   // maxmin disabled in v1.6
@@ -548,7 +597,7 @@ void compensate_plane_bilinear2(uint8_t *dstp8, int dst_pitch, const uint8_t * s
             }
           }
           else if (border >= 0) {   // if shifted point is out of frame, fill using border value
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
         } // end for
       }
@@ -559,13 +608,13 @@ void compensate_plane_bilinear2(uint8_t *dstp8, int dst_pitch, const uint8_t * s
             dstp[row] = srcp[rowleft + hlow*src_pitch]; 	// nearest pixel, may be bilinear is better
           }
           else  if (border >= 0) { // left or right
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
         }
       }
       else  if (border >= 0) { // out lines
         for (row = 0; row < row_size; row++) {
-          dstp[row] = border;
+          dstp[row] = border_px;
         }
       }
 
@@ -606,8 +655,8 @@ void compensate_plane_bilinear2(uint8_t *dstp8, int dst_pitch, const uint8_t * s
           iy2 = ((int)(sy * 32)) << 1;   // i.e. *2
           w0 = rowleft + hlow*src_pitch;
 
-          pixel = ((intcoef[ix2] * srcp[w0] + intcoef[ix2 + 1] * srcp[w0 + 1])*intcoef[iy2] + \
-            (intcoef[ix2] * srcp[w0 + src_pitch] + intcoef[ix2 + 1] * srcp[w0 + src_pitch + 1])*intcoef[iy2 + 1] + (1 << 9)) >> 10;
+          pixel = descale<pixel_t>((intcoef[ix2] * srcp[w0] + intcoef[ix2 + 1] * srcp[w0 + 1])*intcoef[iy2] + \
+            (intcoef[ix2] * srcp[w0 + src_pitch] + intcoef[ix2 + 1] * srcp[w0 + src_pitch + 1])*intcoef[iy2 + 1], 10);
 
           //					dstp[row] = std::max(std::min(pixel,255),0);
           dstp[row] = pixel;       //maxmin disabled in v1.6
@@ -622,7 +671,7 @@ void compensate_plane_bilinear2(uint8_t *dstp8, int dst_pitch, const uint8_t * s
             dstp[row] = srcp[hlow*src_pitch + rowleft];
           }
           else  if (border >= 0) {   // if shifted point is out of frame, fill using border value
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
         }
         xsrc += tr.dxx;  // next
@@ -644,8 +693,9 @@ void compensate_plane_bilinear2(uint8_t *dstp8, int dst_pitch, const uint8_t * s
 //   t[0] = dxc, t[1] = dxx, t[2] = dxy, t[3] = dyc, t[4] = dyx, t[5] = dyy
 //
 template <typename pixel_t>
-void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, int border, int blurmax, int bits_per_pixel)
+void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, float border, int blurmax, int bits_per_pixel)
 {
+  const pixel_t border_px = border >= 0 ? (pixel_t)border : (pixel_t)0; // used only when border >= 0
   dst_pitch /= sizeof(pixel_t);
   src_pitch /= sizeof(pixel_t);  // src_pitch = src->GetRowSize(plane) in bytes
   row_size /= sizeof(pixel_t);   // src_width = src->GetRowSize(plane) in bytes
@@ -654,7 +704,7 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
   const pixel_t *srcp = reinterpret_cast<const pixel_t *>(srcp8);
 
   int h, row;
-  int pixel;
+  typename depan_acc<pixel_t>::type pixel;
   int rowleft, hlow;
   float sx, sy;
   //	float t0, t1, t2, t3, c0,c1,c2,c3;
@@ -668,11 +718,13 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
 
   //     int for pixel_size uint8_t
   // int64_t for pixel_size uint16_t, otherwise int overflow in intermediate calculations
-  typename std::conditional < sizeof(pixel_t) == 1, int, int64_t >::type ts[4];
+  // float: float
+  typename std::conditional < std::is_floating_point<pixel_t>::value, float,
+    typename std::conditional < sizeof(pixel_t) == 1, int, int64_t >::type >::type ts[4];
   int intcoef2d[16];
 
   int w;
-  int smoothed;
+  typename depan_acc<pixel_t>::type smoothed;
   int blurlen;
 
   // for mirror
@@ -681,7 +733,7 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
   int mleft = mirror & MIRROR_LEFT;
   int mright = mirror & MIRROR_RIGHT;
 
-  int pixel_max = (1 << bits_per_pixel) - 1;
+  const int pixel_max = std::is_floating_point<pixel_t>::value ? 0 : (1 << bits_per_pixel) - 1; // float: not limited
   // prepare interpolation coefficients tables
   // for position of xsrc in integer grid
   //		sx = (xsrc-rowleft);
@@ -765,14 +817,13 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
             // Finally >> 11 (/2048) --> 27-11 = 16 bits
             const pixel_t *srcp_w = &srcp[w]; // help compiler
             pixel =
-              (intcoef2d[0] * srcp_w[-src_pitch - 1] + intcoef2d[1] * srcp_w[-src_pitch] + intcoef2d[2] * srcp_w[-src_pitch + 1] + intcoef2d[3] * srcp_w[-src_pitch + 2] + \
+              descale<pixel_t>(intcoef2d[0] * srcp_w[-src_pitch - 1] + intcoef2d[1] * srcp_w[-src_pitch] + intcoef2d[2] * srcp_w[-src_pitch + 1] + intcoef2d[3] * srcp_w[-src_pitch + 2] + \
                 intcoef2d[4] * srcp_w[-1] + intcoef2d[5] * srcp_w[0] + intcoef2d[6] * srcp_w[+1] + intcoef2d[7] * srcp_w[+2] + \
                 intcoef2d[8] * srcp_w[src_pitch - 1] + intcoef2d[9] * srcp_w[src_pitch] + intcoef2d[10] * srcp_w[src_pitch + 1] + intcoef2d[11] * srcp_w[src_pitch + 2] + \
-                intcoef2d[12] * srcp_w[src_pitch * 2 - 1] + intcoef2d[13] * srcp_w[src_pitch * 2] + intcoef2d[14] * srcp_w[src_pitch * 2 + 1] + intcoef2d[15] * srcp_w[src_pitch * 2 + 2] + \
-                // +1024 rounding: fix in 1.13.1
-                1024) >> 11;  // i.e. /2048
+                intcoef2d[12] * srcp_w[src_pitch * 2 - 1] + intcoef2d[13] * srcp_w[src_pitch * 2] + intcoef2d[14] * srcp_w[src_pitch * 2 + 1] + intcoef2d[15] * srcp_w[src_pitch * 2 + 2],
+                11);  // i.e. /2048, rounded (+1024 rounding: fix in 1.13.1)
 
-            dstp[row] = std::max(std::min(pixel, pixel_max), 0); // limit
+            dstp[row] = limit_px<pixel_t>(pixel, pixel_max); // limit
 
           }
           else if (rowleft < 0 && mleft) {
@@ -803,7 +854,7 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
             dstp[row] = srcp[w0 + rowleft];
           }
           else  if (border >= 0) {   // if shifted point is out of frame, fill using border value
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
 
         } // end for
@@ -815,8 +866,8 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
           sy = tr.dyc - inttr3;
           if ((rowleft >= 0) && (rowleft < row_size - 1)) { // bug fixed for right edge in v.1.1.1
             w = w0 + rowleft;
-            dstp[row] = (int)((1.0f - sy)*((1.0f - sx)*srcp[w] + sx*srcp[w + 1]) + \
-              sy*((1.0f - sx)*srcp[w + src_pitch] + sx*srcp[w + src_pitch + 1]) + 0.5f); // bilinear
+            dstp[row] = round_f<pixel_t>((1.0f - sy)*((1.0f - sx)*srcp[w] + sx*srcp[w + 1]) + \
+              sy*((1.0f - sx)*srcp[w + src_pitch] + sx*srcp[w + src_pitch + 1])); // bilinear
           }
           else if (rowleft == row_size - 1) { // added in v.1.1.1
             dstp[row] = srcp[rowleft + w0];
@@ -828,7 +879,7 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
             dstp[row] = srcp[w0 + row_size + row_size - rowleft - 2];
           }
           else  if (border >= 0) { // left or right
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
         }
       }
@@ -845,13 +896,13 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
             dstp[row] = srcp[w0 + row_size + row_size - rowleft - 2];
           }
           else  if (border >= 0) { // left or right
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
         }
       }
       else  if (border >= 0) { // out lines
         for (row = 0; row < row_size; row++) {
-          dstp[row] = border;
+          dstp[row] = border_px;
         }
       }
 
@@ -911,9 +962,9 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
 
             srcp -= (src_pitch << 1);  // restore pointer, changed to shift in v 1.1.1
 
-            pixel = (int)((intcoef[iy4] * ts[0] + intcoef[iy4 + 1] * ts[1] + intcoef[iy4 + 2] * ts[2] + intcoef[iy4 + 3] * ts[3] + (1 << 21)) >> 22); // 22=2*11 bit (2*2048) scale factor
+            pixel = descale<pixel_t>(intcoef[iy4] * ts[0] + intcoef[iy4 + 1] * ts[1] + intcoef[iy4 + 2] * ts[2] + intcoef[iy4 + 3] * ts[3], 22); // 22=2*11 bit (2*2048) scale factor
 
-            dstp[row] = std::max(std::min(pixel, pixel_max), 0); // limit
+            dstp[row] = limit_px<pixel_t>(pixel, pixel_max); // limit
           }
           else if (rowleft < 0 && mleft) {
             if (blurmax > 0) {
@@ -943,7 +994,7 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
             dstp[row] = srcp[w0 + rowleft];
           }
           else  if (border >= 0) {   // if shifted point is out of frame, fill using border value
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
         } // end for
       }
@@ -954,9 +1005,9 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
             xsrc = tr.dxc + tr.dxx*row;
             sx = xsrc - rowleft;
             w = w0 + rowleft;
-            pixel = (int)((1.0f - sy)*((1.0f - sx)*srcp[w] + sx*srcp[w + 1]) + \
-              sy*((1.0f - sx)*srcp[w + src_pitch] + sx*srcp[w + src_pitch + 1]) + 0.5f); // bilinear
-            dstp[row] = std::max(std::min(pixel, pixel_max), 0);
+            pixel = round_f<pixel_t>((1.0f - sy)*((1.0f - sx)*srcp[w] + sx*srcp[w + 1]) + \
+              sy*((1.0f - sx)*srcp[w + src_pitch] + sx*srcp[w + src_pitch + 1])); // bilinear
+            dstp[row] = limit_px<pixel_t>(pixel, pixel_max);
           }
           else if (rowleft == row_size - 1) { // added in v.1.1.1
             dstp[row] = srcp[rowleft + w0];
@@ -968,7 +1019,7 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
             dstp[row] = srcp[w0 + row_size + row_size - rowleft - 2];
           }
           else  if (border >= 0) { // left or right
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
         }
       }
@@ -976,7 +1027,7 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
         for (row = 0; row < row_size; row++) {
           rowleft = rowleftwork[row];
           if (rowleft >= 0 && rowleft < row_size) {
-            dstp[row] = (srcp[w0 + rowleft] + srcp[w0 + rowleft - src_pitch] + 1) / 2; // for some smoothing
+            dstp[row] = avg2<pixel_t>(srcp[w0 + rowleft], srcp[w0 + rowleft - src_pitch]); // for some smoothing
           }
           else if (rowleft < 0 && mleft) {
             dstp[row] = srcp[w0 - rowleft];
@@ -985,13 +1036,13 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
             dstp[row] = srcp[w0 + row_size + row_size - rowleft - 2];
           }
           else  if (border >= 0) { // left or right
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
         }
       }
       else  if (border >= 0) { // out lines
         for (row = 0; row < row_size; row++) {
-          dstp[row] = border;
+          dstp[row] = border_px;
         }
       }
 
@@ -1041,8 +1092,8 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
           iy4 = ((int)((ysrc - hlow) * 256)) << 2; //changed to shift in v.1.1.1
 
           // 16 bit samples: 32 bit overflow. ts[] is int64_t for word sized pixels
-          pixel = (int)((intcoef[iy4] * ts[0] + intcoef[iy4 + 1] * ts[1] + intcoef[iy4 + 2] * ts[2] + intcoef[iy4 + 3] * ts[3] + (1 << 21)) >> 22); // 22=2*11 scale factor 
-          dstp[row] = std::max(std::min(pixel, pixel_max), 0); // limit
+          pixel = descale<pixel_t>(intcoef[iy4] * ts[0] + intcoef[iy4 + 1] * ts[1] + intcoef[iy4 + 2] * ts[2] + intcoef[iy4 + 3] * ts[3], 22); // 22=2*11 scale factor 
+          dstp[row] = limit_px<pixel_t>(pixel, pixel_max); // limit
         }
         else {
           if (hlow < 0 && mtop) hlow = -hlow;  // mirror borders
@@ -1054,7 +1105,7 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
             dstp[row] = srcp[hlow*src_pitch + rowleft];
           }
           else  if (border >= 0) {   // if shifted point is out of frame, fill using border value
-            dstp[row] = border;
+            dstp[row] = border_px;
           }
         }
       } // end for row
@@ -1070,44 +1121,48 @@ void compensate_plane_bicubic2(uint8_t *dstp8, int dst_pitch, const uint8_t * sr
 }
 
 // instantiate
-template void compensate_plane_nearest2<uint8_t>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int src_width, int src_height, transform tr, int mirror, int border, int blurmax, int bits_per_pixel);
-template void compensate_plane_nearest2<uint16_t>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int src_width, int src_height, transform tr, int mirror, int border, int blurmax, int bits_per_pixel);
+template void compensate_plane_nearest2<uint8_t>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int src_width, int src_height, transform tr, int mirror, float border, int blurmax, int bits_per_pixel);
+template void compensate_plane_nearest2<uint16_t>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int src_width, int src_height, transform tr, int mirror, float border, int blurmax, int bits_per_pixel);
+template void compensate_plane_nearest2<float>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int src_width, int src_height, transform tr, int mirror, float border, int blurmax, int bits_per_pixel);
 
-template void compensate_plane_bilinear2<uint8_t>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, int border, int blurmax, int bits_per_pixel);
-template void compensate_plane_bilinear2<uint16_t>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, int border, int blurmax, int bits_per_pixel);
+template void compensate_plane_bilinear2<uint8_t>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, float border, int blurmax, int bits_per_pixel);
+template void compensate_plane_bilinear2<uint16_t>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, float border, int blurmax, int bits_per_pixel);
+template void compensate_plane_bilinear2<float>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, float border, int blurmax, int bits_per_pixel);
 
-template void compensate_plane_bicubic2<uint8_t>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, int border, int blurmax, int bits_per_pixel);
-template void compensate_plane_bicubic2<uint16_t>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, int border, int blurmax, int bits_per_pixel);
+template void compensate_plane_bicubic2<uint8_t>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, float border, int blurmax, int bits_per_pixel);
+template void compensate_plane_bicubic2<uint16_t>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, float border, int blurmax, int bits_per_pixel);
+template void compensate_plane_bicubic2<float>(uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, float border, int blurmax, int bits_per_pixel);
 
-void compensate_plane2(int subpixel, int pixelsize, uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, int border, int blurmax, int bits_per_pixel)
+template<typename pixel_t>
+static void compensate_plane_t(int subpixel, uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, float border, int blurmax, int bits_per_pixel)
 {
-  if (subpixel == 2) {
-    if (pixelsize == 1)
-      compensate_plane_bicubic2<uint8_t>(dstp8, dst_pitch, srcp8, src_pitch, row_size, height, tr, mirror, border, blurmax, bits_per_pixel);
-    else
-      compensate_plane_bicubic2<uint16_t>(dstp8, dst_pitch, srcp8, src_pitch, row_size, height, tr, mirror, border, blurmax, bits_per_pixel);
-  }
-  else if (subpixel == 1) {
-    if (pixelsize == 1)
-      compensate_plane_bilinear2<uint8_t>(dstp8, dst_pitch, srcp8, src_pitch, row_size, height, tr, mirror, border, blurmax, bits_per_pixel);
-    else
-      compensate_plane_bilinear2<uint16_t>(dstp8, dst_pitch, srcp8, src_pitch, row_size, height, tr, mirror, border, blurmax, bits_per_pixel);
-  }
-  else {
-    if (pixelsize == 1)
-      compensate_plane_nearest2<uint8_t>(dstp8, dst_pitch, srcp8, src_pitch, row_size, height, tr, mirror, border, blurmax, bits_per_pixel);
-    else
-      compensate_plane_nearest2<uint16_t>(dstp8, dst_pitch, srcp8, src_pitch, row_size, height, tr, mirror, border, blurmax, bits_per_pixel);
-  }
+  if (subpixel == 2)
+    compensate_plane_bicubic2<pixel_t>(dstp8, dst_pitch, srcp8, src_pitch, row_size, height, tr, mirror, border, blurmax, bits_per_pixel);
+  else if (subpixel == 1)
+    compensate_plane_bilinear2<pixel_t>(dstp8, dst_pitch, srcp8, src_pitch, row_size, height, tr, mirror, border, blurmax, bits_per_pixel);
+  else
+    compensate_plane_nearest2<pixel_t>(dstp8, dst_pitch, srcp8, src_pitch, row_size, height, tr, mirror, border, blurmax, bits_per_pixel);
 }
 
-void fill_plane(uint8_t *dstp8, int dst_pitch, int row_size, int height, int value, int pixelsize)
+void compensate_plane2(int subpixel, int pixelsize, uint8_t *dstp8, int dst_pitch, const uint8_t * srcp8, int src_pitch, int row_size, int height, transform tr, int mirror, float border, int blurmax, int bits_per_pixel)
+{
+  if (pixelsize == 1)
+    compensate_plane_t<uint8_t>(subpixel, dstp8, dst_pitch, srcp8, src_pitch, row_size, height, tr, mirror, border, blurmax, bits_per_pixel);
+  else if (pixelsize == 2)
+    compensate_plane_t<uint16_t>(subpixel, dstp8, dst_pitch, srcp8, src_pitch, row_size, height, tr, mirror, border, blurmax, bits_per_pixel);
+  else // 32 bit float
+    compensate_plane_t<float>(subpixel, dstp8, dst_pitch, srcp8, src_pitch, row_size, height, tr, mirror, border, blurmax, bits_per_pixel);
+}
+
+void fill_plane(uint8_t *dstp8, int dst_pitch, int row_size, int height, float value, int pixelsize)
 {
   for (int y = 0; y < height; y++) {
     if (pixelsize == 1)
       std::fill_n(dstp8, row_size, (uint8_t)value);
-    else
+    else if (pixelsize == 2)
       std::fill_n(reinterpret_cast<uint16_t *>(dstp8), row_size / 2, (uint16_t)value);
+    else
+      std::fill_n(reinterpret_cast<float *>(dstp8), row_size / 4, value);
     dstp8 += dst_pitch;
   }
 }

@@ -84,6 +84,9 @@ class DePanEstimate_fftw : public GenericVideoFilter {
 
   int pixelsize; // avs+
   int bits_per_pixel;
+  bool half; // 16 bit float (half) clip. info, show: the picture is made in 32 bit float, rounded to half at the end
+  bool is_float32; // 32 bit float clip
+  VideoInfo vi_work; // vi, for half clips with 32 bit float samples
 
   // internal parameters
   int fieldbased;
@@ -169,6 +172,11 @@ class DePanEstimate_fftw : public GenericVideoFilter {
 
   template <typename pixel_t>
   void showcorrelation(float *realcorrel, int winx, int winy, BYTE *dstp0, int dst_pitch, int winleft, int wintop);
+
+  // get_plane_fft for the sample type of the clip (8 bit, 10-16 bit, 16 bit float, 32 bit float)
+  fftwf_complex * get_plane_fft_any(const BYTE * srcp, int src_height, int src_width, int src_pitch, int nsrc, int *fftcachelist, int fftcachecapacity, fftwf_complex **fftcache, int winx, int winy, int winleft, int wintop, fftwf_plan plan);
+  // showcorrelation for the sample type of the output frame (32 bit float clips; float_out: half clips, 32 bit float picture)
+  void showcorrelation_any(bool float_out, float *realcorrel, int winx, int winy, BYTE *dstp0, int dst_pitch, int winleft, int wintop);
 
 
 public:

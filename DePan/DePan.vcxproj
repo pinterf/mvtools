@@ -822,6 +822,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="depan.h" />
+    <ClInclude Include="depan_half.h" />
     <ClInclude Include="depanio.h" />
     <ClInclude Include="include\avisynth.h" />
     <ClInclude Include="include\avs\alignment.h" />

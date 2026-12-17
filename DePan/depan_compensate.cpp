@@ -72,6 +72,7 @@
 #include "depanio.h"
 #include "depan.h"
 #include "yuy2planes.h"
+#include "depan_half.h"
 #include <chrono>
 #if 0
 // moved, common with mvtools yuy2planes
@@ -177,8 +178,10 @@ class DePan : public GenericVideoFilter {
   float xcenter;  // center of frame
   float ycenter;
 
-  int pixelsize; // PF 161118
-  int bits_per_pixel;
+  int pixelsize; // PF 161118. Of the work frames: 32 bit float (4) for half clips
+  int bits_per_pixel; // of the work frames: 32 for half clips
+  bool half; // 16 bit float (half) clip: processed as 32 bit float, rounded to half once at the end
+  VideoInfo vi_work; // vi, for half clips with 32 bit float samples
 
 public:
   // This defines that these functions are present in your class.
@@ -226,16 +229,16 @@ DePan::DePan(PClip _child, PClip _DePanData, float _offset, int _subpixel, float
   int error;
   int loginterlaced;
 
-  pixelsize = vi.ComponentSize();
-  bits_per_pixel = vi.BitsPerComponent();
+  half = vi.IsFloat16();
+  vi_work = half ? depan_float_twin(vi) : vi;
+  pixelsize = vi_work.ComponentSize();
+  bits_per_pixel = vi_work.BitsPerComponent();
 
   fieldbased = (vi.IsFieldBased()) ? 1 : 0;
   TFF = (vi.IsTFF()) ? 1 : 0;
 
   if (!vi.IsYUY2() && !vi.IsYUV() && !vi.IsYUVA())
     env->ThrowError("DePan: input must be Y(A), YUV(A) planar or YUY2!"); // PF: all planar, inlcuding native 16 bits
-  if (vi.IsFloatSample()) // 32 bit float, and 16 bit float (half, AviSynth+ V15)
-    env->ThrowError("DePan: float input (32 or 16 bit) is not supported!");
 
   motionx = new float[vi.num_frames];
   motiony = new float[vi.num_frames];
@@ -345,7 +348,7 @@ PVideoFrame __stdcall DePan::GetFrame(int ndest, IScriptEnvironment* env) {
   int dst_pitchUV;
   int motgood;
   int nsrc;
-  int border;
+  float border;
   //, borderUV;
   int n;
   int error;
@@ -510,7 +513,7 @@ PVideoFrame __stdcall DePan::GetFrame(int ndest, IScriptEnvironment* env) {
   // Create destination frame
 
   VideoInfo vi_dst;
-  dst = env->NewVideoFrame(vi); // v8 frameprop copy later
+  dst = env->NewVideoFrame(vi_work); // v8 frameprop copy later. Half clips: 32 bit float work frame
   vi_dst = vi; // same
 
   // YV12/YV16/YV24/YUV420P16/YUV422P16/YUV444P16/Y8/Y16
@@ -549,7 +552,7 @@ PVideoFrame __stdcall DePan::GetFrame(int ndest, IScriptEnvironment* env) {
       compensate_plane_nearest2<uint8_t>(YUY2data.dstplaneY, YUY2data.planeYpitch, YUY2data.srcplaneY, YUY2data.planeYpitch, YUY2data.planeYwidth, src_height, trsum, mirror, border, blur, bits_per_pixel);
     }
 
-    int borderUV = 128; // border color = grey if both U,V=128
+    const float borderUV = 128; // border color = grey if both U,V=128
 
     // scale transform for UV  (for half UV plane horizontal sizes)
 
@@ -613,6 +616,8 @@ PVideoFrame __stdcall DePan::GetFrame(int ndest, IScriptEnvironment* env) {
 
     src = child->GetFrame(frame_to_copy, env);
     if(has_at_least_v8) env->copyFrameProps(src, dst); // inherit frameprops v8
+    if (half)
+      src = depan_widen_half_frame(src, vi_work, env);
 
     // we are working with 
     //   PVideoFrame src  
@@ -631,7 +636,8 @@ PVideoFrame __stdcall DePan::GetFrame(int ndest, IScriptEnvironment* env) {
       int width_sub = vi.GetPlaneWidthSubsampling(plane);
       int height_sub = vi.GetPlaneHeightSubsampling(plane);
 
-      border = (plane == PLANAR_Y) ? 0 : (1 << (bits_per_pixel - 1)); // no prev, fill by black
+      // no prev, fill by black. Float: chroma is centered at 0
+      border = (plane == PLANAR_Y || pixelsize == 4) ? 0.0f : (float)(1 << (bits_per_pixel - 1));
 
       blur_current = (plane == PLANAR_Y) ? blur : blur >> width_sub; // e.g. isYV12 ? blur / 2 : blur
 
@@ -676,25 +682,9 @@ PVideoFrame __stdcall DePan::GetFrame(int ndest, IScriptEnvironment* env) {
 #endif
     // move src frame plane by vector to partially motion compensated position
     // fillprev/next: always "nearest"
-      if (subpixel == 0) {
-        //subpixel=0, nearest pixel accuracy
-        if (pixelsize==1)
-          compensate_plane_nearest2<uint8_t>(dstp_current, dst_pitch_current, srcp, src_pitch, src_width, src_height, *tr_current, mirror, border, blur_current, bits_per_pixel);
-        else
-          compensate_plane_nearest2<uint16_t>(dstp_current, dst_pitch_current, srcp, src_pitch, src_width, src_height, *tr_current, mirror, border, blur_current, bits_per_pixel);
-      }
-      else if (subpixel == 1) {  // bilinear interpolation
-        if (pixelsize==1)
-          compensate_plane_bilinear2<uint8_t>(dstp_current, dst_pitch_current, srcp, src_pitch, src_width, src_height, *tr_current, mirror, border, blur_current, bits_per_pixel);
-        else
-          compensate_plane_bilinear2<uint16_t>(dstp_current, dst_pitch_current, srcp, src_pitch, src_width, src_height, *tr_current, mirror, border, blur_current, bits_per_pixel);
-      }
-      else if (subpixel == 2) { // bicubic interpolation
-        if (pixelsize==1)
-          compensate_plane_bicubic2<uint8_t>(dstp_current, dst_pitch_current, srcp, src_pitch, src_width, src_height, *tr_current, mirror, border, blur_current, bits_per_pixel);
-        else
-          compensate_plane_bicubic2<uint16_t>(dstp_current, dst_pitch_current, srcp, src_pitch, src_width, src_height, *tr_current, mirror, border, blur_current, bits_per_pixel);
-      }
+      // subpixel 0: nearest pixel, 1: bilinear, 2: bicubic interpolation
+      compensate_plane2(subpixel, pixelsize, dstp_current, dst_pitch_current, srcp, src_pitch, src_width, src_height,
+        *tr_current, mirror, border, blur_current, bits_per_pixel);
 #ifdef _DEBUG
       auto t_end = std::chrono::high_resolution_clock::now();
       std::chrono::duration<double> elapsed_seconds = t_end - t_start;
@@ -705,7 +695,8 @@ PVideoFrame __stdcall DePan::GetFrame(int ndest, IScriptEnvironment* env) {
     if (vi.IsYUVA()) { // YUVA, YA
       // Alpha marks the new empty borders (#67): moved like luma, without mirror and blur,
       // the borders get 0 (alphainvert: max), the rest is the moved source alpha.
-      const int alpha_border = alphainvert ? (1 << bits_per_pixel) - 1 : 0;
+      const float alpha_max = pixelsize == 4 ? 1.0f : (float)((1 << bits_per_pixel) - 1);
+      const float alpha_border = alphainvert ? alpha_max : 0.0f;
       compensate_plane2(subpixel, pixelsize, dst->GetWritePtr(PLANAR_A), dst->GetPitch(PLANAR_A),
         src->GetReadPtr(PLANAR_A), src->GetPitch(PLANAR_A), src->GetRowSize(PLANAR_A), src->GetHeight(PLANAR_A),
         trY, 0, alpha_border, 0, bits_per_pixel);
@@ -715,19 +706,26 @@ PVideoFrame __stdcall DePan::GetFrame(int ndest, IScriptEnvironment* env) {
     if (info) { // show text info on frame image
       char messagebuf[32];
       snprintf(messagebuf, sizeof(messagebuf), " DePan");
-      DrawString(dst, vi, xmsg, 1, messagebuf);
+      DrawString(dst, vi_work, xmsg, 1, messagebuf);
       snprintf(messagebuf, sizeof(messagebuf), " offset= %5.2f", offset);
-      DrawString(dst, vi, xmsg, 2, messagebuf);
+      DrawString(dst, vi_work, xmsg, 2, messagebuf);
       snprintf(messagebuf, sizeof(messagebuf), " %d to %d", ndest - intoffset, ndest);
-      DrawString(dst, vi, xmsg, 3, messagebuf);
+      DrawString(dst, vi_work, xmsg, 3, messagebuf);
       snprintf(messagebuf, sizeof(messagebuf), " dx  = %7.2f", dxsum);
-      DrawString(dst, vi, xmsg, 4, messagebuf);
+      DrawString(dst, vi_work, xmsg, 4, messagebuf);
       snprintf(messagebuf, sizeof(messagebuf), " dy  = %7.2f", dysum);
-      DrawString(dst, vi, xmsg, 5, messagebuf);
+      DrawString(dst, vi_work, xmsg, 5, messagebuf);
       snprintf(messagebuf, sizeof(messagebuf), " zoom= %7.5f", zoomsum);
-      DrawString(dst, vi, xmsg, 6, messagebuf);
+      DrawString(dst, vi_work, xmsg, 6, messagebuf);
       snprintf(messagebuf, sizeof(messagebuf), " rot= %7.3f", rotsum);
-      DrawString(dst, vi, xmsg, 7, messagebuf);
+      DrawString(dst, vi_work, xmsg, 7, messagebuf);
+    }
+
+    if (half) { // the 32 bit float result rounded to half
+      PVideoFrame dst_half = env->NewVideoFrame(vi);
+      if (has_at_least_v8) env->copyFrameProps(dst, dst_half);
+      depan_narrow_to_half(dst_half, dst, vi);
+      return dst_half;
     }
   } // end YUV planar
 
@@ -1031,8 +1029,6 @@ DePanInterleave::DePanInterleave(PClip _child, PClip _DePanData, int _prev, int 
 
   if (!vi.IsYUY2() && !vi.IsYUV() && !vi.IsYUVA())
     env->ThrowError("DePanInterleave: input must be Y(A), YUV(A) planar or YUY2 !"); //v1.6
-  if (vi.IsFloatSample()) // 32 bit float, and 16 bit float (half, AviSynth+ V15)
-    env->ThrowError("DePanInterleave: float input (32 or 16 bit) is not supported!");
 
   if (!*inputlog) { // with inputlog the motion data clip is not used
     if (!DePanData)
